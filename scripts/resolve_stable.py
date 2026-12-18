@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,8 @@ from urllib.parse import quote
 
 from http_client import github_json
 from release_policy import (
-    eligible_stable_releases,
-    parse_stable_version,
+    resolve_requested_stable,
     stable_tags,
-    validate_asset_metadata,
 )
 
 UPSTREAM = "1CatAI/1CatRT"
@@ -58,65 +57,38 @@ def main() -> int:
         raise SystemExit("GITHUB_TOKEN is required")
 
     releases = all_releases(token)
-    eligible = eligible_stable_releases(releases)
-    if not eligible:
-        raise SystemExit("no eligible official non-draft, non-prerelease v2.x.y release found")
-
-    requested = parse_stable_version(args.requested) if args.requested else eligible[0].version
-    selected_eligible = next((item for item in eligible if item.version == requested), None)
-    if selected_eligible is None:
-        raise SystemExit(
-            f"requested version {requested} is not an official non-draft, "
-            "non-prerelease v2.x.y GitHub release"
-        )
-
-    selected = next(
-        item
-        for item in releases
-        if item.get("tag_name") == selected_eligible.tag
-        and item.get("draft") is False
-        and item.get("prerelease") is False
-    )
-    version_text = str(requested)
-    package_stem = f"1catrt-{version_text}-linux-x86_64-sm70-thin.tar.gz"
-    checksum_name = f"{package_stem}.sha256"
-    assets_by_name = {
-        asset.get("name"): asset
-        for asset in selected.get("assets", [])
-        if isinstance(asset, dict)
-    }
-    missing = [name for name in (package_stem, checksum_name) if name not in assets_by_name]
-    if missing:
-        raise SystemExit(f"release {selected_eligible.tag} is missing required assets: {missing}")
-
-    tarball_asset = validate_asset_metadata(assets_by_name[package_stem], package_stem)
-    checksum_asset = validate_asset_metadata(assets_by_name[checksum_name], checksum_name)
+    selected = resolve_requested_stable(releases, args.requested)
+    tags = stable_tags(selected.tag, releases)
+    version_text = selected.artifact_version
 
     commit = github_json(
-        f"{API}/repos/{UPSTREAM}/commits/{quote(selected_eligible.tag, safe='')}",
+        f"{API}/repos/{UPSTREAM}/commits/{quote(selected.tag, safe='')}",
         token,
     )
     source_sha = commit.get("sha")
-    if not isinstance(source_sha, str) or len(source_sha) != 40:
-        raise RuntimeError(f"could not resolve a 40-character commit SHA for {selected_eligible.tag}")
+    if not isinstance(source_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+        raise RuntimeError(f"could not resolve a 40-character commit SHA for {selected.tag}")
 
-    tags = stable_tags(requested, releases)
+    release_record = next(
+        release for release in releases if release.get("tag_name") == selected.tag
+    )
     resolved = {
         "schema": 1,
         "repository": UPSTREAM,
         "channel": "stable",
         "version": version_text,
-        "release_tag": selected_eligible.tag,
+        "release_tag": selected.tag,
+        "is_latest": "latest" in tags["aliases"],
         "source_sha": source_sha,
-        "published_at": selected.get("published_at"),
-        "release_url": selected.get("html_url"),
-        "immutable_tag": f"v{version_text}",
+        "published_at": selected.published_at.isoformat().replace("+00:00", "Z"),
+        "release_url": release_record.get("html_url"),
+        "immutable_tag": selected.tag,
         "immutable_tags": tags["immutable"],
         "aliases": tags["aliases"],
         "targets": tags["targets"],
         "assets": {
-            "tarball": tarball_asset,
-            "checksum": checksum_asset,
+            "tarball": selected.tarball,
+            "checksum": selected.checksum,
         },
         "v100_hardware_validated": False,
     }
@@ -129,14 +101,14 @@ def main() -> int:
             args.github_output,
             {
                 "version": version_text,
-                "release_tag": selected_eligible.tag,
+                "release_tag": selected.tag,
                 "source_sha": source_sha,
-                "immutable_tag": f"v{version_text}",
+                "immutable_tag": selected.tag,
                 "targets": ",".join(tags["targets"]),
             },
         )
     print(
-        f"resolved stable {selected_eligible.tag}: version={version_text}, "
+        f"resolved stable {selected.tag}: version={version_text}, "
         f"source={source_sha}, targets={','.join(tags['targets'])}"
     )
     return 0

@@ -5,8 +5,8 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
-      version:
-        description: "Official stable V2 version (2.x.y); empty selects the newest stable release"
+      release_tag:
+        description: "Exact official release tag; legacy 2.x.y package versions are also accepted; empty selects newest"
         required: false
         default: ""
         type: string
@@ -16,7 +16,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: 1catrt-stable-publish
+  group: 1catrt-registry-publish
   cancel-in-progress: false
 
 env:
@@ -43,10 +43,11 @@ jobs:
         id: resolve
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_RELEASE: ${{ inputs.release_tag }}
         run: >-
           python scripts/resolve_stable.py
-          --requested "${{ inputs.version }}"
-          --output "${{ runner.temp }}/stable-resolved.json"
+          --requested "${REQUESTED_RELEASE}"
+          --output "${RUNNER_TEMP}/stable-resolved.json"
           --github-output "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -92,8 +93,8 @@ jobs:
       - name: Download and strictly verify official release assets
         run: >-
           python scripts/fetch_stable.py
-          --metadata "${{ runner.temp }}/metadata/stable-resolved.json"
-          --work-dir "${{ runner.temp }}/stable-work"
+          --metadata "${RUNNER_TEMP}/metadata/stable-resolved.json"
+          --work-dir "${RUNNER_TEMP}/stable-work"
 
       - name: Stage the shared image build context
         id: stage
@@ -113,8 +114,8 @@ jobs:
       - name: Validate ELF, dependencies, version, and CLI
         run: >-
           python scripts/validate_artifact.py
-          --package-root "${{ runner.temp }}/stable-work/extracted/1catrt-${{ env.VERSION }}-linux-x86_64-sm70-thin"
-          --version "${{ env.VERSION }}"
+          --package-root "${RUNNER_TEMP}/stable-work/extracted/1catrt-${VERSION}-linux-x86_64-sm70-thin"
+          --version "${VERSION}"
           --runtime-image "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
 
       - name: Check whether the immutable version tag already exists
@@ -135,8 +136,21 @@ jobs:
             exit "${code}"
           fi
 
+      - name: Verify an existing immutable official tag before any alias update
+        if: steps.existing.outputs.exists == 'true'
+        env:
+          EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
+        run: >-
+          python scripts/verify_registry.py
+          --image "${IMAGE}"
+          --metadata "${RUNNER_TEMP}/image-context/metadata.json"
+          --expected-digest "${EXISTING_DIGEST}"
+          --scope immutable
+
       - name: Build and smoke-test the image
         if: steps.existing.outputs.exists == 'false'
+        env:
+          ARTIFACT_SHA256: ${{ steps.stage.outputs.artifact_sha256 }}
         run: |
           bash scripts/docker_build.sh \
             "${RUNNER_TEMP}/image-context" \
@@ -148,7 +162,34 @@ jobs:
             "stable" \
             "${SOURCE_SHA}" \
             "${IMMUTABLE_TAG}" \
-            "${{ steps.stage.outputs.artifact_sha256 }}"
+            "${ARTIFACT_SHA256}"
+
+      - name: Re-resolve immediately before registry mutation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/resolve_stable.py \
+            --requested "${RELEASE_TAG}" \
+            --output "${RUNNER_TEMP}/stable-recheck.json"
+          cmp \
+            "${RUNNER_TEMP}/metadata/stable-resolved.json" \
+            "${RUNNER_TEMP}/stable-recheck.json"
+
+      - name: Confirm the immutable official tag is still absent
+        if: steps.existing.outputs.exists == 'false'
+        run: |
+          set +e
+          python scripts/registry.py digest "${IMAGE}" "${IMMUTABLE_TAG}" >/dev/null
+          code="$?"
+          set -e
+          if [[ "${code}" -eq 0 ]]; then
+            echo "ERROR: ${IMAGE}:${IMMUTABLE_TAG} appeared after planning" >&2
+            exit 1
+          fi
+          if [[ "${code}" -ne 3 ]]; then
+            echo "registry lookup failed with exit code ${code}" >&2
+            exit "${code}"
+          fi
 
       - name: Push immutable tag first, then its moving aliases
         if: steps.existing.outputs.exists == 'false'
@@ -175,9 +216,12 @@ jobs:
 
       - name: Resolve final published digest
         id: final_digest
+        env:
+          EXISTING_EXISTS: ${{ steps.existing.outputs.exists }}
+          EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
         run: |
-          if [[ "${{ steps.existing.outputs.exists }}" == "true" ]]; then
-            digest="${{ steps.existing.outputs.digest }}"
+          if [[ "${EXISTING_EXISTS}" == "true" ]]; then
+            digest="${EXISTING_DIGEST}"
           else
             digest="$(python scripts/registry.py digest "${IMAGE}" "${IMMUTABLE_TAG}")"
           fi
@@ -185,11 +229,13 @@ jobs:
           echo "${digest}" > "${RUNNER_TEMP}/final-digest.txt"
 
       - name: Verify GHCR tags, manifest, platform, labels, and configuration
+        env:
+          FINAL_DIGEST: ${{ steps.final_digest.outputs.digest }}
         run: >-
           python scripts/verify_registry.py
           --image "${IMAGE}"
-          --metadata "${{ runner.temp }}/image-context/metadata.json"
-          --expected-digest "${{ steps.final_digest.outputs.digest }}"
+          --metadata "${RUNNER_TEMP}/image-context/metadata.json"
+          --expected-digest "${FINAL_DIGEST}"
 
       - uses: actions/upload-artifact@v4
         with:

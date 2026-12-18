@@ -9,7 +9,13 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 STABLE_VERSION_RE = re.compile(r"^(?P<major>2)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)$")
-STABLE_TAG_RE = re.compile(r"^v(?P<version>2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$")
+THIN_ASSET_RE = re.compile(
+    r"^1catrt-(?P<version>[A-Za-z0-9][A-Za-z0-9._+-]*)-"
+    r"linux-x86_64-sm70-thin\.tar\.gz$"
+)
+DOCKER_TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+ROLLING_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+-(\d{8})$")
+NUMERIC_ALIAS_RE = re.compile(r"^\d+(?:\.\d+){0,2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHANGHAI_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 FORBIDDEN_ROLLING_WORDS = ("nightly",)
@@ -17,7 +23,6 @@ ROLLING_BUILD_INPUT_FILES = {
     "LICENSE",
     "NOTICE",
     "rust-toolchain.toml",
-    "tools/v2/check_v2_hygiene.sh",
     "tools/v2/package_release.sh",
 }
 ROLLING_BUILD_INPUT_PREFIXES = (
@@ -39,9 +44,10 @@ class Version:
 @dataclass(frozen=True)
 class StableRelease:
     tag: str
-    version: Version
-    draft: bool
-    prerelease: bool
+    artifact_version: str
+    published_at: datetime
+    tarball: dict[str, Any]
+    checksum: dict[str, Any]
 
 
 def parse_stable_version(value: str) -> Version:
@@ -59,51 +65,143 @@ def parse_stable_version(value: str) -> Version:
     )
 
 
-def parse_stable_tag(tag: str) -> Version | None:
-    match = STABLE_TAG_RE.fullmatch(tag)
-    if not match:
-        return None
-    return parse_stable_version(match.group("version"))
+def parse_stable_release(release: Mapping[str, Any]) -> StableRelease:
+    """Validate one formal release and its unique, verifiable thin artifact."""
+    if release.get("draft") is not False or release.get("prerelease") is not False:
+        raise ValueError("release is not a non-draft, non-prerelease formal release")
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or not tag:
+        raise ValueError("release has no string tag name")
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        raise ValueError("release assets are not a list")
+    asset_mappings = [asset for asset in assets if isinstance(asset, Mapping)]
+    thin_assets = [
+        (asset, match)
+        for asset in asset_mappings
+        if isinstance(asset.get("name"), str)
+        for match in [THIN_ASSET_RE.fullmatch(asset["name"])]
+        if match is not None
+    ]
+    if len(thin_assets) != 1:
+        raise ValueError(f"release has {len(thin_assets)} SM70 thin tarballs; expected exactly one")
+    tarball_raw, match = thin_assets[0]
+    artifact_version = match.group("version")
+    parse_stable_version(artifact_version)
+    tarball_name = match.group(0)
+    checksum_name = f"{tarball_name}.sha256"
+    checksum_assets = [
+        asset for asset in asset_mappings if asset.get("name") == checksum_name
+    ]
+    if len(checksum_assets) != 1:
+        raise ValueError(
+            f"release has {len(checksum_assets)} sidecars for {tarball_name}; expected exactly one"
+        )
+    tarball = validate_asset_metadata(tarball_raw, tarball_name)
+    checksum = validate_asset_metadata(checksum_assets[0], checksum_name)
+    published_at = release.get("published_at")
+    if not isinstance(published_at, str):
+        raise ValueError("release has no published_at timestamp")
+    try:
+        published = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("release has an invalid published_at timestamp") from exc
+    if published.tzinfo is None:
+        raise ValueError("release published_at timestamp has no timezone")
+    return StableRelease(
+        tag=tag,
+        artifact_version=artifact_version,
+        published_at=published.astimezone(timezone.utc),
+        tarball=tarball,
+        checksum=checksum,
+    )
 
 
 def eligible_stable_releases(releases: Iterable[Mapping[str, Any]]) -> list[StableRelease]:
-    """Return non-draft, non-prerelease official V2 stable releases only."""
+    """Return official formal releases carrying one verifiable V2 thin package."""
     eligible: list[StableRelease] = []
     for release in releases:
-        if release.get("draft") is not False or release.get("prerelease") is not False:
+        try:
+            eligible.append(parse_stable_release(release))
+        except ValueError:
             continue
-        tag = release.get("tag_name")
-        if not isinstance(tag, str):
-            continue
-        version = parse_stable_tag(tag)
-        if version is None:
-            continue
-        eligible.append(
-            StableRelease(
-                tag=tag,
-                version=version,
-                draft=False,
-                prerelease=False,
-            )
-        )
-    return sorted(eligible, key=lambda item: item.version, reverse=True)
+    return sorted(eligible, key=lambda item: (item.published_at, item.tag), reverse=True)
 
 
 def select_latest_stable(releases: Iterable[Mapping[str, Any]]) -> StableRelease:
     eligible = eligible_stable_releases(releases)
     if not eligible:
-        raise ValueError("no eligible official non-draft, non-prerelease v2.x.y release found")
+        raise ValueError("no eligible official non-draft, non-prerelease V2 release found")
     return eligible[0]
 
 
-def stable_tags(version: Version, releases: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
-    """Use the exact official release tag and, only for newest stable, latest."""
-    eligible = eligible_stable_releases(releases)
-    if version not in {item.version for item in eligible}:
-        raise ValueError(f"{version} is not an eligible official stable release")
+def resolve_requested_stable(
+    releases: Iterable[Mapping[str, Any]],
+    requested: str,
+) -> StableRelease:
+    """Prefer an exact official tag and retain legacy package-version input."""
+    release_list = list(releases)
+    eligible = eligible_stable_releases(release_list)
+    if not eligible:
+        raise ValueError("no eligible official non-draft, non-prerelease V2 release found")
+    if not requested:
+        return eligible[0]
 
-    aliases = ["latest"] if version == eligible[0].version else []
-    immutable = [f"v{version}"]
+    exact = [
+        release
+        for release in release_list
+        if release.get("tag_name") == requested
+    ]
+    if exact:
+        if len(exact) != 1:
+            raise ValueError(f"requested release tag {requested!r} is duplicated in the API")
+        try:
+            return parse_stable_release(exact[0])
+        except ValueError as exc:
+            raise ValueError(
+                f"requested official release tag {requested!r} is not eligible: {exc}"
+            ) from exc
+
+    try:
+        legacy_version = str(parse_stable_version(requested))
+    except ValueError as exc:
+        raise ValueError(
+            f"{requested!r} is neither an official release tag nor a legacy 2.x.y package version"
+        ) from exc
+    matches = [item for item in eligible if item.artifact_version == legacy_version]
+    if not matches:
+        raise ValueError(
+            f"legacy version {requested!r} matches no eligible official release package"
+        )
+    if len(matches) != 1:
+        raise ValueError(
+            f"legacy version {requested!r} matches multiple official release tags; "
+            "specify the exact release tag"
+        )
+    return matches[0]
+
+
+def validate_docker_tag(tag: str) -> str:
+    if not isinstance(tag, str) or not DOCKER_TAG_RE.fullmatch(tag):
+        raise ValueError(
+            f"official release tag {tag!r} is not a valid Docker tag; refusing to rename it"
+        )
+    return tag
+
+
+def stable_tags(release_tag: str, releases: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
+    """Preserve the exact official tag and add only latest for the newest stable."""
+    validate_docker_tag(release_tag)
+    if release_tag == "latest":
+        raise ValueError(
+            "official release tag 'latest' conflicts with the moving stable alias"
+        )
+    eligible = eligible_stable_releases(releases)
+    if release_tag not in {item.tag for item in eligible}:
+        raise ValueError(f"{release_tag!r} is not an eligible official stable release")
+
+    aliases = ["latest"] if release_tag == eligible[0].tag else []
+    immutable = [release_tag]
     return {
         "immutable": immutable,
         "aliases": aliases,
@@ -128,6 +226,21 @@ def rolling_tag(version: Version, date_yyyymmdd: str) -> str:
     if any(word in tag.lower() for word in FORBIDDEN_ROLLING_WORDS):
         raise ValueError(f"forbidden rolling tag {tag!r}")
     return tag
+
+
+def is_valid_rolling_tag(tag: str) -> bool:
+    match = ROLLING_TAG_RE.fullmatch(tag)
+    if not match:
+        return False
+    try:
+        date(
+            int(match.group(1)[0:4]),
+            int(match.group(1)[4:6]),
+            int(match.group(1)[6:8]),
+        )
+    except ValueError:
+        return False
+    return True
 
 
 def rolling_tags(version: Version, date_yyyymmdd: str) -> list[str]:
@@ -160,6 +273,39 @@ def rolling_change_requires_build(
     if baseline_source_sha == source_sha:
         return False
     return bool(relevant_build_inputs(changed_paths))
+
+
+def official_release_tags(releases: Iterable[Mapping[str, Any]]) -> set[str]:
+    """Return every publicly published official release tag, including prereleases."""
+    result: set[str] = set()
+    for release in releases:
+        tag = release.get("tag_name")
+        if release.get("draft") is False and isinstance(tag, str) and tag:
+            result.add(tag)
+    return result
+
+
+def registry_tag_violation(
+    tag: str,
+    official_tags: set[str],
+    channel: str | None,
+) -> str | None:
+    """Classify a registry tag without allowing arbitrary invented aliases."""
+    if tag == "latest":
+        if channel == "stable":
+            return None
+        return "moving latest tag is not owned by the stable channel"
+    if tag in official_tags:
+        if channel == "stable":
+            return None
+        return f"official release tag {tag!r} has channel {channel!r}, expected 'stable'"
+    if is_valid_rolling_tag(tag):
+        if channel == "rolling":
+            return None
+        return f"dated rolling tag {tag!r} has channel {channel!r}, expected 'rolling'"
+    if NUMERIC_ALIAS_RE.fullmatch(tag):
+        return f"retired self-created numeric alias {tag!r} is present"
+    return f"unsupported self-created tag or alias {tag!r} is present"
 
 
 def decide_rolling(

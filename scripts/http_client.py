@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import urllib.error
@@ -173,6 +174,40 @@ class RegistryClient:
         response = self.manifest(reference)
         return None if response is None else response[0]
 
+    def put_manifest(
+        self,
+        reference: str,
+        body: bytes,
+        media_type: str,
+    ) -> str:
+        """Store exact manifest bytes under a tag and return their digest."""
+        expected = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        quoted_reference = urllib.parse.quote(reference, safe="")
+        self._request(
+            "PUT",
+            f"manifests/{quoted_reference}",
+            scope_action="pull,push",
+            data=body,
+            content_type=media_type,
+        )
+        stored = self.digest(reference)
+        if stored != expected:
+            raise RuntimeError(
+                f"manifest PUT for {reference} stored {stored}, expected {expected}"
+            )
+        return expected
+
+    def delete_manifest(self, digest: str) -> bool:
+        """Delete one manifest by digest; return False when it is already absent."""
+        quoted_digest = urllib.parse.quote(digest, safe=":")
+        response = self._request(
+            "DELETE",
+            f"manifests/{quoted_digest}",
+            scope_action="pull,push",
+            allow_404=True,
+        )
+        return response is not None
+
     def copy_manifest(self, source_reference: str, target_reference: str) -> str:
         """Copy a manifest byte-for-byte to another tag so its digest stays identical."""
         source = self.manifest(source_reference)
@@ -182,15 +217,7 @@ class RegistryClient:
         media_type = headers.get("Content-Type") or headers.get("content-type")
         if not isinstance(media_type, str) or not media_type:
             raise RuntimeError(f"registry returned no Content-Type for {source_reference}")
-        quoted_target = urllib.parse.quote(target_reference, safe="")
-        self._request(
-            "PUT",
-            f"manifests/{quoted_target}",
-            scope_action="pull,push",
-            data=body,
-            content_type=media_type,
-        )
-        copied = self.digest(target_reference)
+        copied = self.put_manifest(target_reference, body, media_type)
         if copied != digest:
             raise RuntimeError(
                 f"byte-for-byte retag changed digest: {source_reference}={digest}, "

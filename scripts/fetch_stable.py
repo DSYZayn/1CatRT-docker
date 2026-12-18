@@ -49,10 +49,14 @@ def safe_extract(tarball: Path, destination: Path, expected_root: str) -> Path:
         if not members:
             raise ValueError("archive is empty")
         total_size = 0
+        seen_paths: set[tuple[str, ...]] = set()
         for member in members:
             path = PurePosixPath(member.name)
             if path.is_absolute() or ".." in path.parts or not path.parts:
                 raise ValueError(f"unsafe archive member path {member.name!r}")
+            if path.parts in seen_paths:
+                raise ValueError(f"duplicate archive member path {member.name!r}")
+            seen_paths.add(path.parts)
             if path.parts[0] != expected_root:
                 raise ValueError(
                     f"archive member {member.name!r} is outside expected root {expected_root!r}"

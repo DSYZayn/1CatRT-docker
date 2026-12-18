@@ -17,6 +17,9 @@ from http_client import github_json, registry_from_env
 from release_policy import (
     decide_rolling,
     extract_workspace_version,
+    is_valid_rolling_tag,
+    official_release_tags,
+    registry_tag_violation,
     relevant_build_inputs,
     rolling_change_requires_build,
     rolling_tags,
@@ -28,7 +31,6 @@ API = "https://api.github.com"
 SOURCE_SHA_LABEL = "io.github.1catrt.source.sha"
 CREATED_LABEL = "org.opencontainers.image.created"
 CHANNEL_LABEL = "io.github.1catrt.channel"
-ROLLING_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+-\d{8}(?:\.\d+)?$")
 
 
 def append_github_output(path: str, values: dict[str, str]) -> None:
@@ -47,6 +49,21 @@ def parse_created(value: str, tag: str) -> datetime:
     if parsed.tzinfo is None:
         raise RuntimeError(f"rolling tag {tag} has timezone-naive OCI created label")
     return parsed.astimezone(timezone.utc)
+
+
+def all_releases(token: str) -> list[dict[str, Any]]:
+    releases: list[dict[str, Any]] = []
+    for page in range(1, 11):
+        batch = github_json(
+            f"{API}/repos/{UPSTREAM}/releases?per_page=100&page={page}",
+            token,
+        )
+        if not isinstance(batch, list):
+            raise RuntimeError("GitHub releases API did not return a list")
+        releases.extend(batch)
+        if len(batch) < 100:
+            break
+    return releases
 
 
 def tree_snapshot(tree_sha: str, token: str) -> dict[str, tuple[str, str, str]]:
@@ -115,17 +132,28 @@ def main() -> int:
     tags = rolling_tags(version, snapshot_date)
     desired_tag = tags[0]
 
+    releases = all_releases(token)
+    official_tags = official_release_tags(releases)
     registry = registry_from_env(args.image)
     all_tags = registry.tags()
+    all_tag_set = set(all_tags)
     rolling_records: list[dict[str, Any]] = []
     for tag in all_tags:
-        if not ROLLING_TAG_RE.fullmatch(tag):
-            continue
         digest, _, labels = registry.config_and_labels(tag)
+        channel = labels.get(CHANNEL_LABEL)
+        violation = registry_tag_violation(tag, official_tags, channel)
+        if violation is not None:
+            raise RuntimeError(violation)
+        if tag in official_tags or not is_valid_rolling_tag(tag):
+            continue
         owner = labels.get(SOURCE_SHA_LABEL)
         created = labels.get(CREATED_LABEL)
-        channel = labels.get(CHANNEL_LABEL)
-        if channel != "rolling" or not isinstance(owner, str) or not isinstance(created, str):
+        if (
+            channel != "rolling"
+            or not isinstance(owner, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", owner)
+            or not isinstance(created, str)
+        ):
             raise RuntimeError(f"rolling tag {tag} lacks reliable source/channel/created provenance")
         rolling_records.append(
             {
@@ -137,6 +165,24 @@ def main() -> int:
             }
         )
 
+    if desired_tag in official_tags:
+        raise RuntimeError(
+            f"rolling tag collision: {desired_tag} is reserved by an official release tag"
+        )
+    desired_record = next(
+        (item for item in rolling_records if item["tag"] == desired_tag),
+        None,
+    )
+    if desired_record is not None and desired_record["source_sha"] != source_sha:
+        raise RuntimeError(
+            f"rolling tag collision: {desired_tag} already contains "
+            f"{desired_record['source_sha']}, not source {source_sha}; refusing to overwrite it"
+        )
+    if desired_tag in all_tag_set and desired_record is None:
+        raise RuntimeError(
+            f"rolling tag collision: {desired_tag} already exists outside the rolling channel"
+        )
+
     baseline = max(
         rolling_records,
         key=lambda item: (item["created"], item["tag"]),
@@ -145,7 +191,6 @@ def main() -> int:
     existing_source_tags = [
         item["tag"] for item in rolling_records if item["source_sha"] == source_sha
     ]
-    desired_record = next((item for item in rolling_records if item["tag"] == desired_tag), None)
     changed_paths: list[str] = []
     relevant_changed_paths: list[str] = []
     build_required = False
@@ -200,8 +245,8 @@ def main() -> int:
                 source_sha,
                 desired_tag,
                 existing_source_tags,
-                desired_record["source_sha"] if desired_record else None,
-                desired_tag_present=desired_record is not None,
+                None,
+                desired_tag_present=False,
             )
             reason = change_reason
         else:

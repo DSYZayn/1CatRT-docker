@@ -10,7 +10,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: 1catrt-rolling-publish
+  group: 1catrt-registry-publish
   cancel-in-progress: false
 
 env:
@@ -42,7 +42,7 @@ jobs:
         run: >-
           python scripts/plan_rolling.py
           --image "${IMAGE}"
-          --output "${{ runner.temp }}/rolling-plan.json"
+          --output "${RUNNER_TEMP}/rolling-plan.json"
           --github-output "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -67,6 +67,7 @@ jobs:
       ONECAT_RELEASE_BUILD: "1"
       ONECAT_SM70_LIB_DIR: /build/cpp
       CARGO_TARGET_DIR: /build/cargo-target
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - name: Install build prerequisites in the CUDA devel container
         run: |
@@ -125,7 +126,7 @@ jobs:
             /build/cargo-target/release/onecat \
             /build/cpp/lib1cat_sm70.so \
             /build/dist
-          artifact="/build/dist/1catrt-${{ needs.plan.outputs.version }}-linux-x86_64-sm70-thin.tar.gz"
+          artifact="/build/dist/1catrt-${VERSION}-linux-x86_64-sm70-thin.tar.gz"
           test -s "${artifact}"
           test -s "${artifact}.sha256"
           (cd /build/dist && sha256sum --check "$(basename "${artifact}").sha256")
@@ -209,26 +210,13 @@ jobs:
       - name: Validate ELF, dependencies, version, and CLI
         run: >-
           python scripts/validate_artifact.py
-          --package-root "${{ runner.temp }}/rolling-unpacked/1catrt-${{ env.VERSION }}-linux-x86_64-sm70-thin"
-          --version "${{ env.VERSION }}"
+          --package-root "${RUNNER_TEMP}/rolling-unpacked/1catrt-${VERSION}-linux-x86_64-sm70-thin"
+          --version "${VERSION}"
           --runtime-image "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
 
-      - name: Fail closed if the dated tag appeared after planning
-        run: |
-          set +e
-          python scripts/registry.py digest "${IMAGE}" "${TAG}" >/dev/null
-          code="$?"
-          set -e
-          if [[ "${code}" -eq 0 ]]; then
-            echo "ERROR: ${IMAGE}:${TAG} appeared after planning; refusing to overwrite it" >&2
-            exit 1
-          fi
-          if [[ "${code}" -ne 3 ]]; then
-            echo "registry lookup failed with exit code ${code}" >&2
-            exit "${code}"
-          fi
-
       - name: Build and smoke-test the final image
+        env:
+          ARTIFACT_SHA256: ${{ steps.stage.outputs.artifact_sha256 }}
         run: |
           bash scripts/docker_build.sh \
             "${RUNNER_TEMP}/image-context" \
@@ -240,7 +228,22 @@ jobs:
             "rolling" \
             "${SOURCE_SHA}" \
             "${TAG}" \
-            "${{ steps.stage.outputs.artifact_sha256 }}"
+            "${ARTIFACT_SHA256}"
+
+      - name: Fail closed if the dated tag appeared before the push
+        run: |
+          set +e
+          python scripts/registry.py digest "${IMAGE}" "${TAG}" >/dev/null
+          code="$?"
+          set -e
+          if [[ "${code}" -eq 0 ]]; then
+            echo "ERROR: ${IMAGE}:${TAG} appeared before push; refusing to overwrite it" >&2
+            exit 1
+          fi
+          if [[ "${code}" -ne 3 ]]; then
+            echo "registry lookup failed with exit code ${code}" >&2
+            exit "${code}"
+          fi
 
       - name: Push the single immutable dated tag
         run: |
@@ -255,11 +258,13 @@ jobs:
           echo "${digest}" > "${RUNNER_TEMP}/final-digest.txt"
 
       - name: Verify registry metadata and that latest did not move
+        env:
+          FINAL_DIGEST: ${{ steps.final_digest.outputs.digest }}
         run: >-
           python scripts/verify_registry.py
           --image "${IMAGE}"
-          --metadata "${{ runner.temp }}/image-context/metadata.json"
-          --expected-digest "${{ steps.final_digest.outputs.digest }}"
+          --metadata "${RUNNER_TEMP}/image-context/metadata.json"
+          --expected-digest "${FINAL_DIGEST}"
 
       - uses: actions/upload-artifact@v4
         with:

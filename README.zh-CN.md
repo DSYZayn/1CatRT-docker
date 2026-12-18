@@ -14,31 +14,28 @@ ghcr.io/dsyzayn/1catrt
 
 ### 1. 官方 stable
 
-`Publish stable` 每天轮询官方 `1CatAI/1CatRT` Releases，只接受同时满足以下全部条件的版本：
+`Publish stable` 每天轮询官方 `1CatAI/1CatRT` Releases，只接受同时满足以下全部条件的发布：
 
 - GitHub release 的 `draft=false` 且 `prerelease=false`；
-- 标签严格匹配 `v2.x.y`，其中 `x`、`y` 是无前导零的十进制非负整数；
-- 官方 release 同时提供 `1catrt-<version>-linux-x86_64-sm70-thin.tar.gz` 和对应的 `.sha256` 附属文件；
+- 官方 release 恰好提供一个 `1catrt-VERSION-linux-x86_64-sm70-thin.tar.gz`，文件名中的版本必须是严格 stable V2 `2.x.y`，并提供一个名称精确匹配的 `.sha256` 附属文件；
 - 两个资产的 GitHub `state`、`size`、`digest` 元数据完整，且下载字节与 GitHub 报告的 SHA-256、大小完全一致。
 
-`workflow_dispatch` 可留空以选择最新官方 stable，也可指定 `2.x.y` 或 `v2.x.y`。指定版本仍必须是官方非 draft、非 prerelease 的 GitHub release。
+发布标签与包版本是两个独立值，包版本从 tarball 文件名读取。发布标签原样使用官方 GitHub Release 标签，不增删前缀；`v2.0.0-a` 及其他官方命名都会保留。被选中的标签必须符合 Docker 标签语法；非法标签、`latest` 或通道冲突会明确失败，绝不擅自改名或覆盖。
+
+`workflow_dispatch` 可留空，按 GitHub `published_at` 选择最新合格正式版；也可输入精确官方 release 标签。为兼容既有自动化，输入唯一对应某个合格包的旧式版本号（例如 `2.0.0` 或 `v2.0.0`）仍然有效。精确官方标签优先；若该精确标签存在但不合格，工作流直接失败，不会回退到其他发布。
 
 stable 标签策略：
 
 | 标签 | 含义 | 是否移动 |
 | --- | --- | --- |
-| `v2.0.0` | 与官方 GitHub Release 完全一致的不可变标签 | 否 |
+| `v2.0.0-a` | 与官方 GitHub Release 完全一致的不可变标签示例 | 否 |
 | `latest` | 最新官方 stable release | 是 |
 
-stable 不创建 `2.0.0`、`2.0`、`2` 或任何其他自造版本别名。一般而言，它只使用官方 `vX.Y.Z` 标签，并在该版本为最新官方 stable 时使用 `latest`。`latest` 只向前移动。例如，手动重发较旧的 `v2.0.0` 时，只检查或保留其官方标签，不会把 `latest` 指回旧版本。若官方标签已经存在，工作流绝不覆盖它，只会通过 Registry API 将 `latest` 按字节重定向到既有 manifest digest。早期策略创建的数字别名已通过 GitHub Packages API 删除，推送后校验会拒绝任何残留别名。
+stable 绝不创建 `2.0.0`、`2.0`、`2`、`stable` 或其他自造版本别名。它可能使用的目标只有精确官方 release 标签，以及该发布为最新合格正式版时的 `latest`。手动选择旧版不会让 `latest` 回退。若不可变官方标签已经存在，工作流先核验其源码、版本、制品 digest、labels、平台、用户、环境变量和健康检查，再保留原 digest，绝不覆盖标签。推送后校验会把仓库中的每个标签归类为官方 Release 标签、stable `latest` 别名或带来源校验的 rolling 日期标签；其他标签都会失败，包括已退役的数字别名。
 
 ### 2. 官方 main 的 rolling snapshot
 
 `Publish rolling snapshot` 解析 `1CatAI/1CatRT` `main` 的精确 40 位提交 SHA，在该 SHA 上读取 `crates/Cargo.toml` 的 `[workspace.package].version`，并生成：
-
-```text
-v<version>-<YYYYMMDD>
-```
 
 日期固定按 `Asia/Shanghai`（UTC+08:00）计算。例如：
 
@@ -49,7 +46,7 @@ v2.0.0-20261218
 rolling 标签策略：
 
 - 每次成功构建只发布一个不可变的日期标签，不附带任何移动别名；
-- 绝不创建 `nightly`、`v2-nightly` 或 `nightly-<sha>` 标签或别名；
+- 绝不创建 `nightly`、`v2-nightly` 或 `nightly-COMMIT_SHA` 标签或别名；
 - 绝不创建或更新 `latest`；
 - 若同一精确源码 SHA 已经以任一日标签发布，则跳过；
 - 若目标日期标签属于另一 SHA，或既有镜像缺少可验证的来源 label，则明确失败，绝不覆盖；
@@ -63,9 +60,9 @@ rolling 不是机械地比较“昨天的 main”与“今天的 main”。发�
 - `csrc/sm70/**`（CMake 配置、运行库与 AOT SM70 内核）；
 - `rust-toolchain.toml`；
 - `LICENSE` 与 `NOTICE`（会进入 thin 制品和镜像）；
-- 上游 V2 构建实际调用的 `tools/v2/check_v2_hygiene.sh` 与 `tools/v2/package_release.sh`。
+- 决定打包布局和校验和的 `tools/v2/package_release.sh`。
 
-README、docs、benchmarks、CHANGELOG、上游 CI workflow 或其他不进入构建/打包的脚本变化不会触发镜像更新。首次运行没有 rolling 基线，会发布初始 snapshot。当前 `main` SHA 已出现在任一 rolling 标签时会幂等跳过。tree 没有变化，或累积变化中没有任何上述构建输入时，也会跳过，不创建当天标签，也不推送任何内容。若累积变化包含构建输入且目标日期标签属于另一 SHA，仍按不可变标签冲突规则失败。
+README、docs、benchmarks、CHANGELOG、上游 CI workflow、hygiene 检查脚本或其他不进入制品的脚本变化不会触发镜像更新。首次运行没有 rolling 基线，会发布初始 snapshot。当前 `main` SHA 已出现在任一 rolling 标签时会幂等跳过。tree 没有变化，或累积变化中没有任何上述构建输入时，也会跳过，不创建当天标签，也不推送任何内容。若累积变化包含构建输入且目标日期标签属于另一 SHA，仍按不可变标签冲突规则失败；即使当前累积 diff 只有 docs，同日冲突也会先被检测并失败。
 
 rolling 镜像明确写入 label `io.github.1catrt.v100-hardware-validated=false`。rolling snapshot 来自尚未作为 stable 发布的 `main`。它通过编译、ELF/依赖/版本/CLI 检查与容器结构 smoke test，但尚未在实体 V100 上验证。本仓库 CI 也没有对 stable 容器进行 GPU 硬件测试；其源码与官方制品身份由官方 release 和校验链确定。
 
@@ -134,7 +131,7 @@ docker run --rm --gpus all \
   -v /path/to/models:/models \
   -v onecat-cache:/var/cache/onecat \
   ghcr.io/dsyzayn/1catrt:latest \
-  serve --model /models/<model> --host 0.0.0.0 --port 18000
+  serve --model /models/example-model --host 0.0.0.0 --port 18000
 ```
 
 若使用由 root 创建的宿主机目录作为 cache bind mount，请先修正目录所有权；推荐使用命名卷。镜像校验会检查 ELF64 x86-64、动态链接完整性、`onecat --version`、`--help`、`serve --help`、非 root UID、cache 可写性、健康检查与关键 label。
@@ -143,8 +140,8 @@ docker run --rm --gpus all \
 
 stable 在构建前交叉检查：
 
-1. GitHub release 的 draft/prerelease 状态与严格 `v2.x.y` 标签；
-2. 资产名称、GitHub asset size 与 GitHub asset `sha256:` digest；
+1. GitHub release 的 draft/prerelease 状态、精确官方标签与 Docker 标签语法；
+2. 恰好一个 SM70 thin tarball 与一个精确匹配的附属文件，以及它们的 GitHub size 与 `sha256:` digest；
 3. 下载后的 tarball 与 `.sha256` 资产分别匹配 GitHub digest 和大小元数据；
 4. `.sha256` 只包含一行、名称精确匹配 tarball，并匹配 GitHub tarball digest；
 5. 安全解包后，包内 `SHA256SUMS` 覆盖且精确匹配 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`。
@@ -167,7 +164,7 @@ stable 在构建前交叉检查：
 发布策略测试不依赖第三方 Python 包：
 
 ```bash
-python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
-GitHub Actions workflow 应使用 `actionlint` 检查。真实发布必须在具备 Docker/GHCR 的 GitHub Actions 中完成。检查远端 manifest 不需要本地 Docker daemon，可使用 `scripts/registry.py` 或匿名 Registry API。
+GitHub Actions workflow 应使用 `actionlint` 检查，shell 脚本应使用 ShellCheck 检查。真实发布必须在具备 Docker/GHCR 的 GitHub Actions 中完成。检查远端 manifest 不需要本地 Docker daemon，可使用 `scripts/registry.py` 或匿名 Registry API。

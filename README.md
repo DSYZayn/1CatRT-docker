@@ -14,31 +14,28 @@ Documentation languages: [简体中文](README.zh-CN.md) | [繁體中文](README
 
 ### 1. Official stable
 
-`Publish stable` polls official `1CatAI/1CatRT` Releases every day and accepts only versions that satisfy all of these conditions:
+`Publish stable` polls official `1CatAI/1CatRT` Releases every day and accepts only releases that satisfy all of these conditions:
 
 - the GitHub release has `draft=false` and `prerelease=false`;
-- the tag strictly matches `v2.x.y`, where `x` and `y` are decimal non-negative integers without leading zeroes;
-- the official release provides both `1catrt-<version>-linux-x86_64-sm70-thin.tar.gz` and its `.sha256` sidecar;
+- the official release provides exactly one `1catrt-VERSION-linux-x86_64-sm70-thin.tar.gz`, where the filename version is strict stable V2 `2.x.y`, and exactly one matching `.sha256` sidecar;
 - both assets have complete GitHub `state`, `size`, and `digest` metadata, and the downloaded bytes match the GitHub-reported SHA-256 and size exactly.
 
-`workflow_dispatch` may be left empty to select the newest official stable release, or it may receive `2.x.y` or `v2.x.y`. A requested version must still exist as an official non-draft, non-prerelease GitHub release.
+The release tag and the package version are separate values. The package version comes from the tarball filename. Every published tag is copied from the official GitHub Release tag without adding or removing a prefix; tags such as `v2.0.0-a` and other official names are preserved. A selected tag must be valid Docker tag syntax. An invalid tag, `latest`, or a channel collision fails explicitly and is never renamed or overwritten.
+
+`workflow_dispatch` may be left empty to select the newest eligible formal release by GitHub `published_at`, or it may receive an exact official release tag. For compatibility with existing automation, a legacy package version such as `2.0.0` (or `v2.0.0`) is also accepted when it uniquely identifies an eligible package. An exact official tag takes precedence, and an exact but ineligible tag fails instead of falling back to another release.
 
 Stable tag policy:
 
 | Tag | Meaning | Moving |
 | --- | --- | --- |
-| `v2.0.0` | Immutable tag identical to the official GitHub Release tag | No |
+| `v2.0.0-a` | Example immutable tag identical to the official GitHub Release tag | No |
 | `latest` | Newest official stable release | Yes |
 
-Stable does not create `2.0.0`, `2.0`, `2`, or any other invented version alias. In general, its only tags are the official `vX.Y.Z` tag and `latest` when that version is the newest official stable release. `latest` only moves forward. For example, manually republishing an older `v2.0.0` checks or preserves its official tag and does not point `latest` back to the older release. If the official tag already exists, the workflow never overwrites it; it only retags `latest` byte-for-byte to the existing manifest digest through the Registry API. Numeric aliases created by an earlier policy have been removed through the GitHub Packages API, and post-push verification rejects any remaining alias.
+Stable never creates `2.0.0`, `2.0`, `2`, `stable`, or another invented version alias. Its only possible targets are the exact official release tag and `latest` when that release is the newest eligible formal release. A manual request for an older release never moves `latest` backwards. If the immutable official tag already exists, the workflow first verifies its source, version, artifact digest, labels, platform, user, environment, and health check, then preserves that digest; it never overwrites the tag. Post-push verification classifies every registry tag as an official Release tag, the stable `latest` alias, or a provenance-checked rolling date tag. Other tags fail validation, including retired numeric aliases.
 
 ### 2. Rolling snapshots from official main
 
 `Publish rolling snapshot` resolves the exact 40-character commit SHA of `1CatAI/1CatRT` `main`, reads `[workspace.package].version` from `crates/Cargo.toml` at that SHA, and derives:
-
-```text
-v<version>-<YYYYMMDD>
-```
 
 The date always uses `Asia/Shanghai` (UTC+08:00). For example:
 
@@ -49,7 +46,7 @@ v2.0.0-20261218
 Rolling tag policy:
 
 - each successful build publishes one immutable dated tag and no moving alias;
-- it never creates `nightly`, `v2-nightly`, or `nightly-<sha>` tags or aliases;
+- it never creates `nightly`, `v2-nightly`, or `nightly-COMMIT_SHA` tags or aliases;
 - it never creates or updates `latest`;
 - if the exact source SHA has already been published under any dated tag, the run is skipped;
 - if the target date tag belongs to a different SHA, or an existing image has no verifiable provenance label, the run fails explicitly instead of overwriting;
@@ -63,9 +60,9 @@ Only changes to inputs that actually participate in building `onecat`, `lib1cat_
 - `csrc/sm70/**` (CMake configuration, runtime library, and AOT SM70 kernels);
 - `rust-toolchain.toml`;
 - `LICENSE` and `NOTICE` (included in the thin package and image);
-- `tools/v2/check_v2_hygiene.sh` and `tools/v2/package_release.sh`, which are actually invoked by the upstream V2 build.
+- `tools/v2/package_release.sh`, which determines the packaged layout and checksums.
 
-Changes to README files, docs, benchmarks, CHANGELOG, upstream CI workflows, or other scripts that do not enter the build/package do not trigger an image update. The first run has no rolling baseline and publishes an initial snapshot. A current `main` SHA already present on any rolling tag is skipped idempotently. An unchanged tree, or accumulated changes containing none of the build inputs above, is also skipped without creating that day's tag or pushing anything. If accumulated changes do contain a build input and the target date tag belongs to another SHA, the immutable-tag collision rule still fails the run.
+Changes to README files, docs, benchmarks, CHANGELOG, upstream CI workflows, hygiene-check scripts, or other scripts that do not enter the artifact do not trigger an image update. The first run has no rolling baseline and publishes an initial snapshot. A current `main` SHA already present on any rolling tag is skipped idempotently. An unchanged tree, or accumulated changes containing none of the build inputs above, is also skipped without creating that day's tag or pushing anything. If accumulated changes do contain a build input and the target date tag belongs to another SHA, the immutable-tag collision rule still fails the run. A same-day collision is detected even when the current cumulative diff is docs-only.
 
 The rolling image label `io.github.1catrt.v100-hardware-validated=false` is explicit. A rolling snapshot comes from `main` before it is published as stable. It passes compilation, ELF/dependency/version/CLI checks, and container-structure smoke tests, but it has not been validated on a physical V100. The stable container is also not GPU-hardware-tested by this repository's CI; its source and official-artifact identity are established by the official release and verification chain.
 
@@ -134,7 +131,7 @@ docker run --rm --gpus all \
   -v /path/to/models:/models \
   -v onecat-cache:/var/cache/onecat \
   ghcr.io/dsyzayn/1catrt:latest \
-  serve --model /models/<model> --host 0.0.0.0 --port 18000
+  serve --model /models/example-model --host 0.0.0.0 --port 18000
 ```
 
 If a host directory created by root is used as a cache bind mount, correct its ownership first; a named volume is recommended. Image validation checks ELF64 x86-64, dynamic-link completeness, `onecat --version`, `--help`, `serve --help`, a non-root UID, cache writability, the health check, and key labels.
@@ -143,8 +140,8 @@ If a host directory created by root is used as a cache bind mount, correct its o
 
 Before building stable, the workflow cross-checks:
 
-1. GitHub release draft/prerelease status and the strict `v2.x.y` tag;
-2. asset names, GitHub asset sizes, and GitHub asset `sha256:` digests;
+1. GitHub release draft/prerelease status, the exact official tag, and Docker tag syntax;
+2. that exactly one SM70 thin tarball and one matching sidecar exist, plus their GitHub sizes and `sha256:` digests;
 3. the downloaded tarball and `.sha256` asset independently against GitHub digest and size metadata;
 4. that `.sha256` contains one line, names the exact tarball, and matches the GitHub tarball digest;
 5. after safe extraction, that the package `SHA256SUMS` covers and exactly matches `bin/onecat`, `lib/lib1cat_sm70.so`, `install.sh`, `LICENSE`, and `NOTICE`.
@@ -167,7 +164,7 @@ This is not an official `1CatAI/1CatRT` release repository. Stable images are tr
 Release-policy tests require no third-party Python packages:
 
 ```bash
-python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
-GitHub Actions workflows should be checked with `actionlint`. Real publication must run in GitHub Actions with Docker/GHCR. A local Docker daemon is not required to inspect remote manifests; use `scripts/registry.py` or the anonymous Registry API.
+GitHub Actions workflows should be checked with `actionlint` and the shell scripts with ShellCheck. Real publication must run in GitHub Actions with Docker/GHCR. A local Docker daemon is not required to inspect remote manifests; use `scripts/registry.py` or the anonymous Registry API.
