@@ -57,26 +57,28 @@ class StableSelectionTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 parse_stable_version(invalid)
 
-    def test_newest_stable_gets_immutable_and_moving_aliases(self) -> None:
+    def test_newest_stable_gets_official_tag_and_latest_only(self) -> None:
         releases = [release("v2.0.0"), release("v2.1.0"), release("v1.6.1")]
         tags = stable_tags(Version(2, 1, 0), releases)
-        self.assertEqual(tags["immutable"], ["v2.1.0", "2.1.0"])
-        self.assertEqual(tags["aliases"], ["2.1", "2", "latest"])
-        self.assertEqual(tags["targets"], ["v2.1.0", "2.1.0", "2.1", "2", "latest"])
+        self.assertEqual(tags["immutable"], ["v2.1.0"])
+        self.assertEqual(tags["aliases"], ["latest"])
+        self.assertEqual(tags["targets"], ["v2.1.0", "latest"])
 
-    def test_patch_release_does_not_move_another_minor(self) -> None:
+    def test_older_stable_never_creates_numeric_version_aliases(self) -> None:
         releases = [release("v2.0.1"), release("v2.0.0"), release("v2.1.0")]
         tags = stable_tags(Version(2, 0, 1), releases)
-        self.assertEqual(tags["aliases"], ["2.0"])
-        self.assertNotIn("2", tags["aliases"])
+        self.assertEqual(tags["aliases"], [])
         self.assertNotIn("latest", tags["aliases"])
+        self.assertNotIn("2.0.1", tags["targets"])
+        self.assertNotIn("2.0", tags["targets"])
+        self.assertNotIn("2", tags["targets"])
 
     def test_manual_older_stable_never_moves_aliases_backwards(self) -> None:
         releases = [release("v2.0.2"), release("v2.0.1"), release("v2.0.0")]
         tags = stable_tags(Version(2, 0, 0), releases)
-        self.assertEqual(tags["immutable"], ["v2.0.0", "2.0.0"])
+        self.assertEqual(tags["immutable"], ["v2.0.0"])
         self.assertEqual(tags["aliases"], [])
-        self.assertEqual(tags["targets"], ["v2.0.0", "2.0.0"])
+        self.assertEqual(tags["targets"], ["v2.0.0"])
 
     def test_unreleased_requested_version_cannot_get_tags(self) -> None:
         with self.assertRaises(ValueError):

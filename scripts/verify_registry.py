@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -106,6 +107,15 @@ def main() -> int:
     all_tags = client.tags()
     forbidden = [tag for tag in all_tags if "nightly" in tag.lower()]
     require(not forbidden, f"registry contains forbidden nightly-style tags: {forbidden}")
+    numeric_aliases = [
+        tag
+        for tag in all_tags
+        if re.fullmatch(r"(?:\d+|\d+\.\d+|\d+\.\d+\.\d+)", tag)
+    ]
+    require(
+        not numeric_aliases,
+        f"registry contains retired self-created numeric aliases: {numeric_aliases}",
+    )
 
     if metadata["channel"] == "rolling":
         current_latest = client.digest("latest")

@@ -184,6 +184,11 @@ jobs:
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "${digest}" > "${RUNNER_TEMP}/final-digest.txt"
 
+      - name: Remove retired self-created stable version aliases
+        run: >-
+          python scripts/registry.py prune-retired-stable-aliases
+          "${IMAGE}" "${IMMUTABLE_TAG}" "${VERSION}"
+
       - name: Verify GHCR tags, manifest, platform, labels, and configuration
         run: >-
           python scripts/verify_registry.py

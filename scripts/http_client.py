@@ -198,6 +198,17 @@ class RegistryClient:
             )
         return digest
 
+    def delete_tag(self, reference: str) -> None:
+        """Delete one tag through the registry API and verify it is gone."""
+        quoted = urllib.parse.quote(reference, safe="")
+        self._request(
+            "DELETE",
+            f"manifests/{quoted}",
+            scope_action="pull,push",
+        )
+        if self.digest(reference) is not None:
+            raise RuntimeError(f"registry still resolves deleted tag {reference}")
+
     def blob_json(self, digest: str) -> dict[str, Any]:
         response = self._request("GET", f"blobs/{urllib.parse.quote(digest, safe=':')}")
         if response is None:

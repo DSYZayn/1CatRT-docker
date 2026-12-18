@@ -86,27 +86,13 @@ def select_latest_stable(releases: Iterable[Mapping[str, Any]]) -> StableRelease
 
 
 def stable_tags(version: Version, releases: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
-    """Compute immutable tags and non-downgrading moving aliases for one stable version."""
+    """Use the exact official release tag and, only for newest stable, latest."""
     eligible = eligible_stable_releases(releases)
     if version not in {item.version for item in eligible}:
         raise ValueError(f"{version} is not an eligible official stable release")
 
-    same_major = [item.version for item in eligible if item.version.major == version.major]
-    same_minor = [
-        item.version
-        for item in eligible
-        if item.version.major == version.major and item.version.minor == version.minor
-    ]
-
-    aliases: list[str] = []
-    if version == max(same_minor):
-        aliases.append(f"{version.major}.{version.minor}")
-    if version == max(same_major):
-        aliases.append(str(version.major))
-    if version == eligible[0].version:
-        aliases.append("latest")
-
-    immutable = [f"v{version}", str(version)]
+    aliases = ["latest"] if version == eligible[0].version else []
+    immutable = [f"v{version}"]
     return {
         "immutable": immutable,
         "aliases": aliases,
