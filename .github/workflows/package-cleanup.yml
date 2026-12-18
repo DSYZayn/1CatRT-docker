@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       IMAGE: ghcr.io/dsyzayn/1catrt
+      GITHUB_TOKEN: ${{ github.token }}
       GHCR_USERNAME: ${{ github.actor }}
       GHCR_TOKEN: ${{ github.token }}
     steps:
@@ -30,6 +31,8 @@ jobs:
         run: >-
           python scripts/cleanup_legacy_stable_aliases.py
           --image "${IMAGE}"
+          --owner DSYZayn
+          --package 1catrt
           --official-tag v2.0.0
           --retired-tag 2.0.0
           --retired-tag 2.0
@@ -39,6 +42,8 @@ jobs:
         run: >-
           python scripts/cleanup_legacy_stable_aliases.py
           --image "${IMAGE}"
+          --owner DSYZayn
+          --package 1catrt
           --official-tag v2.0.0
           --retired-tag 2.0.0
           --retired-tag 2.0

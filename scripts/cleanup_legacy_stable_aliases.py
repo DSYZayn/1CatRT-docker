@@ -5,12 +5,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import uuid
 from typing import Any
+from urllib.parse import quote
 
-from http_client import HttpStatusError, RegistryClient, registry_from_env
+from http_client import (
+    HttpStatusError,
+    RegistryClient,
+    github_json,
+    github_request,
+    registry_from_env,
+)
+
+API = "https://api.github.com"
 
 
 def require(condition: bool, message: str) -> None:
@@ -20,6 +30,81 @@ def require(condition: bool, message: str) -> None:
 
 def status_error(exc: HttpStatusError, operation: str) -> RuntimeError:
     return RuntimeError(f"{operation} failed with registry HTTP {exc.status}")
+
+
+def package_versions(owner: str, package: str, token: str) -> list[dict[str, Any]]:
+    versions: list[dict[str, Any]] = []
+    for page in range(1, 21):
+        batch = github_json(
+            f"{API}/users/{quote(owner, safe='')}/packages/container/"
+            f"{quote(package, safe='')}/versions?per_page=100&page={page}",
+            token,
+        )
+        if not isinstance(batch, list):
+            raise RuntimeError("GitHub package versions API did not return a list")
+        versions.extend(batch)
+        if len(batch) < 100:
+            break
+    return versions
+
+
+def version_tags(version: dict[str, Any]) -> set[str]:
+    tags = version.get("metadata", {}).get("container", {}).get("tags", [])
+    return {tag for tag in tags if isinstance(tag, str)}
+
+
+def isolated_package_version(
+    versions: list[dict[str, Any]],
+    expected_tags: set[str],
+    isolation_digest: str,
+) -> dict[str, Any]:
+    matches = [
+        version
+        for version in versions
+        if version_tags(version) == expected_tags
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(
+            "expected exactly one package version containing only the isolated aliases; "
+            f"found {len(matches)}"
+        )
+    target = matches[0]
+    version_name = target.get("name")
+    if (
+        isinstance(version_name, str)
+        and version_name.startswith("sha256:")
+        and version_name != isolation_digest
+    ):
+        raise RuntimeError(
+            "refusing to delete an isolated-tag version with a different digest"
+        )
+    return target
+
+
+def delete_isolated_version(
+    owner: str,
+    package: str,
+    token: str,
+    expected_tags: set[str],
+    isolation_digest: str,
+) -> None:
+    versions = package_versions(owner, package, token)
+    target = isolated_package_version(
+        versions,
+        expected_tags,
+        isolation_digest,
+    )
+    try:
+        github_request(
+            f"{API}/users/{quote(owner, safe='')}/packages/container/"
+            f"{quote(package, safe='')}/versions/{target['id']}",
+            token,
+            method="DELETE",
+        )
+    except HttpStatusError as exc:
+        raise RuntimeError(
+            f"GitHub package version deletion failed with HTTP {exc.status}"
+        ) from exc
 
 
 def isolation_manifest(
@@ -89,10 +174,14 @@ def wait_for_removal(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True)
+    parser.add_argument("--owner", required=True)
+    parser.add_argument("--package", required=True)
     parser.add_argument("--official-tag", required=True)
     parser.add_argument("--retired-tag", action="append", required=True)
     args = parser.parse_args()
 
+    token = os.environ.get("GITHUB_TOKEN")
+    require(bool(token), "GITHUB_TOKEN is required for exact package version deletion")
     retired = set(args.retired_tag)
     require(bool(retired), "at least one retired alias is required")
     require("latest" not in retired, "latest cannot be retired")
@@ -180,8 +269,14 @@ def main() -> int:
     require(client.digest("latest") == latest_digest, "latest moved during alias isolation")
 
     try:
-        client.delete_manifest(isolated_digest)
-    except HttpStatusError as exc:
+        delete_isolated_version(
+            args.owner,
+            args.package,
+            token,
+            set(moved),
+            isolated_digest,
+        )
+    except RuntimeError as exc:
         rollback_failures = restore_tags(
             client,
             moved,
@@ -195,7 +290,7 @@ def main() -> int:
             else "; aliases restored"
         )
         raise RuntimeError(
-            f"deleting the isolation manifest failed with registry HTTP {exc.status}{detail}"
+            f"{exc}{detail}"
         ) from exc
 
     remaining = wait_for_removal(client, moved, isolated_digest)

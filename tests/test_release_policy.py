@@ -13,7 +13,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from cleanup_legacy_stable_aliases import isolation_manifest  # noqa: E402
+from cleanup_legacy_stable_aliases import (  # noqa: E402
+    isolated_package_version,
+    isolation_manifest,
+)
 from fetch_stable import safe_extract, verify_package  # noqa: E402
 from release_policy import (  # noqa: E402
     Version,
@@ -511,6 +514,36 @@ serde = { version = "1" }
         self.assertEqual(document["layers"], [])
         self.assertNotEqual(hashlib.sha256(original).digest(), hashlib.sha256(isolated).digest())
         self.assertIn("io.github.1catrt.retired-alias-isolation", document["annotations"])
+
+    def test_package_version_selection_requires_exact_retired_tags_and_digest(self) -> None:
+        digest = "sha256:" + "9" * 64
+        target = {
+            "id": 7,
+            "name": digest,
+            "metadata": {
+                "container": {
+                    "tags": ["2", "2.0", "2.0.0"],
+                }
+            },
+        }
+        selected = isolated_package_version(
+            [target],
+            {"2", "2.0", "2.0.0"},
+            digest,
+        )
+        self.assertEqual(selected["id"], 7)
+        with self.assertRaisesRegex(RuntimeError, "different digest"):
+            isolated_package_version(
+                [target],
+                {"2", "2.0", "2.0.0"},
+                "sha256:" + "8" * 64,
+            )
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
+            isolated_package_version(
+                [target],
+                {"2", "2.0"},
+                digest,
+            )
 
 
 class RepositoryContractTests(unittest.TestCase):
