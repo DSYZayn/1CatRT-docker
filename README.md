@@ -85,13 +85,19 @@ rolling 路线分为三个 Job：
 nvidia/cuda:12.8.0-devel-ubuntu22.04@sha256:54f18e2a8e1b3d03f77b9a6dc905533da46ac93a5513f10e8ba8e560db9fa5ab
 ```
 
-最终镜像只使用下列精确固定 digest 的运行时基础镜像：
+最终镜像的 base 是精确固定 digest 的最小 Ubuntu 22.04：
+
+```text
+ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+```
+
+`onecat` 不需要 CUDA toolkit、编译器或 NVIDIA 驱动，但 thin 制品动态依赖 `libcudart.so.12`、`libcublas.so.12`、`libcublasLt.so.12`。Dockerfile 因此把下列精确固定的 CUDA runtime 镜像只作为取库阶段，只复制这三个运行库及其同版本文件到最小 Ubuntu 最终阶段：
 
 ```text
 nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922
 ```
 
-Dockerfile 同时使用 `--platform=linux/amd64`；发布 Job 也只构建和推送 `linux/amd64` manifest。
+最终阶段不安装 apt 包、curl 或编译工具链；健康检查使用 Ubuntu 自带 bash 的 `/dev/tcp` 直接请求 `/health`。这种最小化不会改变 GPU 计算内核或吞吐，但能减少最终镜像体积、拉取量和容器启动开销。Dockerfile 同时使用 `--platform=linux/amd64`；发布 Job 也只构建和推送 `linux/amd64` manifest。
 
 ## 镜像内容与运行
 
@@ -110,7 +116,7 @@ ONECAT_BACKEND_LIB_DIR=/usr/local/lib
 ONECAT_CACHE_DIR=/var/cache/onecat/packs
 ```
 
-镜像暴露 `18000/tcp`，内置对 `http://127.0.0.1:18000/health` 的 Docker `HEALTHCHECK`。默认 `ENTRYPOINT` 为 `onecat`，默认命令为 `doctor`。运行服务时覆盖命令，例如：
+镜像暴露 `18000/tcp`，内置通过 bash `/dev/tcp` 请求 `http://127.0.0.1:18000/health` 的 Docker `HEALTHCHECK`。默认 `ENTRYPOINT` 为 `onecat`，默认命令为 `doctor`。运行服务时覆盖命令，例如：
 
 ```bash
 docker run --rm --gpus all \
@@ -136,7 +142,7 @@ stable 在构建前交叉验证：
 rolling 在编译后验证 sidecar checksum 和同一包内 `SHA256SUMS`，最终 Job 再独立验证一次。两种通道都通过同一 Dockerfile 写入以下来源与构建信息：
 
 - `org.opencontainers.image.{title,description,version,revision,created,source,url,documentation,vendor,licenses,base.name,base.digest}`
-- `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,sm70.aot,platform,v100-hardware-validated}`
+- `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,cuda.source.image,sm70.aot,platform,v100-hardware-validated}`
 
 推送后，工作流通过 GHCR Registry API 重新读取每个目标标签的 manifest、config 与 labels，核对平台、用户、环境变量、healthcheck、标签集合和 digest；rolling 还会核对 `latest` 前后 digest 相同。
 

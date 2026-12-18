@@ -71,6 +71,10 @@ def main() -> int:
     metadata["v100_hardware_validated"] = False
     metadata["image"] = "ghcr.io/dsyzayn/1catrt"
     metadata["base_image"] = (
+        "ubuntu:22.04@"
+        "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+    )
+    metadata["cuda_source_image"] = (
         "nvidia/cuda:12.8.0-runtime-ubuntu22.04@"
         "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
     )

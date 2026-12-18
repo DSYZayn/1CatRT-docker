@@ -1,8 +1,12 @@
 # syntax=docker/dockerfile:1
 
-# The only runtime base is pinned to the linux/amd64 manifest digest requested by
-# the release policy. Stable and rolling builds differ only in the staged artifact.
-FROM --platform=linux/amd64 nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922 AS runtime
+# CUDA libraries are copied from this exact runtime image. This stage is never
+# the final base: it supplies only the three shared libraries required by the
+# thin 1CatRT artifact.
+FROM --platform=linux/amd64 nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922 AS cuda-runtime
+
+# Minimal final stage. Stable and rolling builds differ only in the staged artifact.
+FROM --platform=linux/amd64 ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS runtime
 
 ARG ONECAT_CHANNEL
 ARG ONECAT_VERSION
@@ -26,8 +30,8 @@ LABEL org.opencontainers.image.title="1CatRT (SM70)" \
       org.opencontainers.image.documentation="https://github.com/DSYZayn/1CatRT-docker#readme" \
       org.opencontainers.image.vendor="DSYZayn community packaging" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.base.name="nvidia/cuda:12.8.0-runtime-ubuntu22.04" \
-      org.opencontainers.image.base.digest="sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922" \
+      org.opencontainers.image.base.name="ubuntu:22.04" \
+      org.opencontainers.image.base.digest="sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f" \
       io.github.1catrt.channel="${ONECAT_CHANNEL}" \
       io.github.1catrt.version="${ONECAT_VERSION}" \
       io.github.1catrt.tag="${ONECAT_TAG}" \
@@ -39,20 +43,20 @@ LABEL org.opencontainers.image.title="1CatRT (SM70)" \
       io.github.1catrt.artifact.size="${ONECAT_ARTIFACT_SIZE}" \
       io.github.1catrt.artifact.type="thin" \
       io.github.1catrt.cuda.version="12.8" \
+      io.github.1catrt.cuda.source.image="nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922" \
       io.github.1catrt.sm70.aot="true" \
       io.github.1catrt.platform="linux/amd64" \
       io.github.1catrt.v100-hardware-validated="${ONECAT_V100_HARDWARE_VALIDATED}"
 
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 1000 onecat \
+RUN groupadd --gid 1000 onecat \
     && useradd --uid 1000 --gid onecat --create-home --shell /usr/sbin/nologin onecat \
     && install -d -m 0775 -o onecat -g onecat /var/cache/onecat /var/cache/onecat/packs /models
 
 COPY --chown=root:root artifact/bin/onecat /usr/local/bin/onecat
 COPY --chown=root:root artifact/lib/lib1cat_sm70.so /usr/local/lib/lib1cat_sm70.so
+COPY --from=cuda-runtime /usr/local/cuda-12.8/targets/x86_64-linux/lib/libcudart.so.12* /usr/local/lib/
+COPY --from=cuda-runtime /usr/local/cuda-12.8/targets/x86_64-linux/lib/libcublas.so.12* /usr/local/lib/
+COPY --from=cuda-runtime /usr/local/cuda-12.8/targets/x86_64-linux/lib/libcublasLt.so.12* /usr/local/lib/
 COPY --chown=root:root licenses /usr/local/share/licenses/1catrt
 COPY --chown=root:root provenance.json /usr/local/share/1catrt/provenance.json
 
@@ -69,7 +73,7 @@ VOLUME ["/models", "/var/cache/onecat"]
 EXPOSE 18000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD curl -fsS --max-time 4 http://127.0.0.1:18000/health >/dev/null || exit 1
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/18000 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && IFS= read -r status <&3 && [[ \"$status\" == *' 200 '* ]]"]
 
 USER onecat:onecat
 ENTRYPOINT ["onecat"]

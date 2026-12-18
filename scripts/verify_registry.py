@@ -12,7 +12,11 @@ from typing import Any
 from http_client import registry_from_env
 
 PROJECT_SOURCE = "https://github.com/DSYZayn/1CatRT-docker"
-BASE_DIGEST = "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
+BASE_DIGEST = "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
+CUDA_SOURCE_IMAGE = (
+    "nvidia/cuda:12.8.0-runtime-ubuntu22.04@"
+    "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
+)
 
 
 def require(condition: bool, message: str) -> None:
@@ -75,6 +79,7 @@ def main() -> int:
             "org.opencontainers.image.version": metadata["version"],
             "org.opencontainers.image.revision": metadata["source_sha"],
             "org.opencontainers.image.source": PROJECT_SOURCE,
+            "org.opencontainers.image.base.name": "ubuntu:22.04",
             "org.opencontainers.image.base.digest": BASE_DIGEST,
             "io.github.1catrt.channel": metadata["channel"],
             "io.github.1catrt.version": metadata["version"],
@@ -86,6 +91,7 @@ def main() -> int:
             "io.github.1catrt.artifact.size": str(metadata["assets"]["tarball"]["size"]),
             "io.github.1catrt.artifact.type": "thin",
             "io.github.1catrt.cuda.version": "12.8",
+            "io.github.1catrt.cuda.source.image": CUDA_SOURCE_IMAGE,
             "io.github.1catrt.sm70.aot": "true",
             "io.github.1catrt.platform": "linux/amd64",
             "io.github.1catrt.v100-hardware-validated": "false",

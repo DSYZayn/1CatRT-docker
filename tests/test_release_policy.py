@@ -232,10 +232,19 @@ class RepositoryContractTests(unittest.TestCase):
     def test_shared_dockerfile_contract(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn(
-            "FROM --platform=linux/amd64 nvidia/cuda:12.8.0-runtime-ubuntu22.04@"
-            "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922",
+            "FROM --platform=linux/amd64 ubuntu:22.04@"
+            "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS runtime",
             dockerfile,
         )
+        self.assertIn(
+            "FROM --platform=linux/amd64 nvidia/cuda:12.8.0-runtime-ubuntu22.04@"
+            "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922 AS cuda-runtime",
+            dockerfile,
+        )
+        self.assertIn("libcudart.so.12*", dockerfile)
+        self.assertIn("libcublas.so.12*", dockerfile)
+        self.assertIn("libcublasLt.so.12*", dockerfile)
+        self.assertNotIn("apt-get", dockerfile)
         self.assertIn("ONECAT_BACKEND_LIB_DIR=\"/usr/local/lib\"", dockerfile)
         self.assertIn("ONECAT_CACHE_DIR=\"/var/cache/onecat/packs\"", dockerfile)
         self.assertIn("HEALTHCHECK", dockerfile)
