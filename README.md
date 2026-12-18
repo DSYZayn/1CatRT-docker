@@ -29,7 +29,7 @@ stable 标签规则：
 | `v2.0.0` | 与官方 GitHub Release 完全一致的不可变标签 | 否 |
 | `latest` | 最新官方 stable | 是 |
 
-stable 不创建 `2.0.0`、`2.0`、`2` 等任何自造版本别名；一般形式只有官方 `vX.Y.Z` 与绑定最新官方 stable 的 `latest`。`latest` 只前进，不回退。例如手动重发较旧的 `v2.0.0` 时，只检查/保留其官方标签，不会把 `latest` 指回旧版本。若官方标签已存在，工作流不会覆盖它；它只会把 `latest` 通过 Registry API 字节级重定向到既有 manifest digest。旧策略曾创建的纯数字别名会在发布后由工作流安全清理，且推送后校验会拒绝任何残留。
+stable 不创建 `2.0.0`、`2.0`、`2` 等任何自造版本别名；一般形式只有官方 `vX.Y.Z` 与绑定最新官方 stable 的 `latest`。`latest` 只前进，不回退。例如手动重发较旧的 `v2.0.0` 时，只检查/保留其官方标签，不会把 `latest` 指回旧版本。若官方标签已存在，工作流不会覆盖它；它只会把 `latest` 通过 Registry API 字节级重定向到既有 manifest digest。旧策略曾创建的纯数字别名已通过 GitHub Packages API 清理，推送后校验会拒绝任何残留。
 
 ### 2. 官方 main 的 rolling snapshot
 
@@ -54,6 +54,19 @@ rolling 标签规则：
 - 若目标日期标签已存在且属于不同 SHA，或已有镜像没有可验证的来源标签，则明确失败，绝不覆盖；
 - 同一天内容冲突时采用失败策略，不追加 `.1` 后缀。
 
+rolling 不是机械比较“昨天与今天的 main”。发布计划会从 GHCR 读取所有日期标签的 OCI
+`io.github.1catrt.source.sha` 与 `org.opencontainers.image.created`，选择最近一次成功发布的 rolling 镜像作为基线，再比较该基线提交树与当前官方 main 提交树之间的全部累积变化。因此即使先累积多个 docs-only commit、之后才出现 runtime commit，仍会检测到并构建。
+
+只有下列真实参与 `onecat`、`lib1cat_sm70.so` 或 thin 制品打包的输入变化才会触发构建：
+
+- `crates/**`（工作区、锁文件、Rust 源码与依赖配置）；
+- `csrc/sm70/**`（CMake 配置、运行库与 AOT SM70 内核）；
+- `rust-toolchain.toml`；
+- `LICENSE`、`NOTICE`（打包进 thin 制品和镜像）；
+- 上游 V2 构建实际调用的 `tools/v2/check_v2_hygiene.sh` 与 `tools/v2/package_release.sh`。
+
+README、docs、benchmarks、CHANGELOG、上游 CI workflow 或其他不进入构建/打包的脚本变化不会触发镜像更新。无 rolling 基线时首次发布；当前 main SHA 已出现在任一 rolling 标签时幂等跳过；tree 无变化或累积变化中没有任何上述构建输入时也跳过，不创建当天标签、不推送。若累积变化包含构建输入且目标日期标签属于另一 SHA，仍按不可覆盖规则失败。
+
 rolling 镜像的 OCI label 明确写入
 `io.github.1catrt.v100-hardware-validated=false`。滚动快照来自尚未发布为 stable 的 `main`，只完成编译、ELF/依赖/版本/CLI 与容器结构 smoke test，**未经 V100 实机验证**。stable 容器同样未在本仓库 CI 中进行 GPU 硬件测试；stable 的源码与官方制品身份由官方 release 和校验链确定。
 
@@ -72,7 +85,7 @@ GitHub Actions 的定时队列可能延迟，cron 表示已启用的每日调度
 
 rolling 路线分为三个 Job：
 
-1. `plan`：解析官方 `main` 的精确 SHA、版本、日期标签、既有 SHA 和标签冲突；记录 rolling 开始前的 `latest` digest。
+1. `plan`：解析官方 `main` 的精确 SHA、版本、日期标签和 GHCR rolling 基线；比较基线到 main 的累积 tree diff，判断是否真的存在构建输入变化，并记录 rolling 开始前的 `latest` digest。
 2. `build`：在标准 GitHub-hosted `ubuntu-22.04` Runner 的 CUDA 12.8 devel 容器中运行 CMake/Ninja AOT SM70 与锁定依赖的 Rust release 构建，检查 ABI、ELF hygiene、AOT `sm_70` 和 PTX zero-spill，并上传 thin 小制品。
 3. `publish`：在一个全新标准 Runner 下载小制品，使用与 stable 完全相同的 Dockerfile 和目录布局构建镜像、执行 smoke test、推送唯一的日期标签，并核对 `latest` 的 digest 与 plan 阶段记录完全一致。
 

@@ -13,6 +13,17 @@ STABLE_TAG_RE = re.compile(r"^v(?P<version>2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHANGHAI_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 FORBIDDEN_ROLLING_WORDS = ("nightly",)
+ROLLING_BUILD_INPUT_FILES = {
+    "LICENSE",
+    "NOTICE",
+    "rust-toolchain.toml",
+    "tools/v2/check_v2_hygiene.sh",
+    "tools/v2/package_release.sh",
+}
+ROLLING_BUILD_INPUT_PREFIXES = (
+    "crates/",
+    "csrc/sm70/",
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -122,6 +133,33 @@ def rolling_tag(version: Version, date_yyyymmdd: str) -> str:
 def rolling_tags(version: Version, date_yyyymmdd: str) -> list[str]:
     """Rolling snapshots have one immutable dated tag and no moving alias."""
     return [rolling_tag(version, date_yyyymmdd)]
+
+
+def is_runtime_build_input(path: str) -> bool:
+    """Return whether an upstream path can change onecat or lib1cat_sm70 packaging."""
+    normalized = path.replace("\\", "/")
+    if normalized.startswith("/") or ".." in normalized.split("/"):
+        raise ValueError(f"unsafe repository-relative path {path!r}")
+    return normalized in ROLLING_BUILD_INPUT_FILES or normalized.startswith(
+        ROLLING_BUILD_INPUT_PREFIXES
+    )
+
+
+def relevant_build_inputs(paths: Iterable[str]) -> list[str]:
+    return sorted({path for path in paths if is_runtime_build_input(path)})
+
+
+def rolling_change_requires_build(
+    baseline_source_sha: str | None,
+    source_sha: str,
+    changed_paths: Iterable[str],
+) -> bool:
+    """Decide from the last published rolling SHA, never from yesterday's main."""
+    if baseline_source_sha is None:
+        return True
+    if baseline_source_sha == source_sha:
+        return False
+    return bool(relevant_build_inputs(changed_paths))
 
 
 def decide_rolling(

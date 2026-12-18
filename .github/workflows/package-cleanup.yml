@@ -1,0 +1,34 @@
+name: Package maintenance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: 1catrt-package-maintenance
+  cancel-in-progress: false
+
+jobs:
+  remove-retired-stable-aliases:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Remove the package version that carries retired numeric aliases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/cleanup_legacy_stable_aliases.py
+          --owner DSYZayn
+          --package 1catrt
+          --official-tag v2.0.0
+          --retired-tag 2.0.0
+          --retired-tag 2.0
+          --retired-tag 2

@@ -8,7 +8,6 @@ import os
 import sys
 
 from http_client import HttpStatusError, registry_from_env
-from release_policy import parse_stable_version
 
 
 def append_output(path: str, key: str, value: str) -> None:
@@ -34,11 +33,6 @@ def main() -> int:
     retag_parser.add_argument("source_tag")
     retag_parser.add_argument("target_tags", nargs="+")
 
-    prune_parser = subparsers.add_parser("prune-retired-stable-aliases")
-    prune_parser.add_argument("image")
-    prune_parser.add_argument("source_tag")
-    prune_parser.add_argument("version")
-
     args = parser.parse_args()
     client = registry_from_env(args.image)
 
@@ -59,26 +53,6 @@ def main() -> int:
         for target in args.target_tags:
             digest = client.copy_manifest(args.source_tag, target)
             print(f"retagged {args.image}:{target} -> {digest}")
-        return 0
-    if args.command == "prune-retired-stable-aliases":
-        version = parse_stable_version(args.version)
-        source_digest = client.digest(args.source_tag)
-        if source_digest is None:
-            raise RuntimeError(f"source tag {args.source_tag} does not exist")
-        retired = [str(version), f"{version.major}.{version.minor}", str(version.major)]
-        for tag in retired:
-            target_digest = client.digest(tag)
-            if target_digest is None:
-                print(f"retired alias {args.image}:{tag} is absent")
-                continue
-            if target_digest != source_digest:
-                print(
-                    f"leaving {args.image}:{tag}: it points to {target_digest}, "
-                    f"not this image {source_digest}"
-                )
-                continue
-            client.delete_tag(tag)
-            print(f"deleted retired alias {args.image}:{tag}")
         return 0
     raise AssertionError(args.command)
 

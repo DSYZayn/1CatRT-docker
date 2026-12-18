@@ -19,6 +19,8 @@ from release_policy import (  # noqa: E402
     parse_sha256_file,
     parse_sha256sums,
     parse_stable_version,
+    relevant_build_inputs,
+    rolling_change_requires_build,
     rolling_tag,
     rolling_tags,
     select_latest_stable,
@@ -145,6 +147,52 @@ class RollingPolicyTests(unittest.TestCase):
             ),
             "publish",
         )
+
+    def test_runtime_and_packaging_inputs_are_build_relevant(self) -> None:
+        changed = [
+            "crates/Cargo.toml",
+            "crates/Cargo.lock",
+            "crates/onecat-serve/src/lib.rs",
+            "csrc/sm70/CMakeLists.txt",
+            "csrc/sm70/kernels/gemm/gemm.cu",
+            "rust-toolchain.toml",
+            "tools/v2/check_v2_hygiene.sh",
+            "tools/v2/package_release.sh",
+            "LICENSE",
+            "NOTICE",
+        ]
+        self.assertEqual(relevant_build_inputs(changed), sorted(changed))
+
+    def test_docs_benchmarks_and_ci_only_changes_do_not_trigger_build(self) -> None:
+        changed = [
+            "README.md",
+            "README.zh-CN.md",
+            "CHANGELOG.md",
+            "docs/design/architecture.md",
+            "benchmarks/results.md",
+            "tools/v2/nightly_v100.sh",
+            ".github/workflows/v2-ci.yml",
+            "docker/Dockerfile.v2",
+        ]
+        self.assertEqual(relevant_build_inputs(changed), [])
+        self.assertFalse(
+            rolling_change_requires_build("a" * 40, "b" * 40, changed)
+        )
+
+    def test_docs_only_history_does_not_hide_a_later_runtime_change(self) -> None:
+        baseline = "a" * 40
+        head = "c" * 40
+        accumulated = [
+            "README.md",
+            "docs/deployment.md",
+            "crates/onecat-cli/src/main.rs",
+        ]
+        self.assertTrue(rolling_change_requires_build(baseline, head, accumulated))
+
+    def test_same_sha_and_initial_snapshot_are_idempotent_rules(self) -> None:
+        sha = "a" * 40
+        self.assertFalse(rolling_change_requires_build(sha, sha, ["crates/anything"]))
+        self.assertTrue(rolling_change_requires_build(None, sha, []))
 
 
 class IntegrityPolicyTests(unittest.TestCase):
