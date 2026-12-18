@@ -41,7 +41,7 @@ from release_policy import (  # noqa: E402
     validate_asset_metadata,
     validate_docker_tag,
 )
-from verify_registry import validate_metadata  # noqa: E402
+from verify_registry import expected_labels, validate_metadata  # noqa: E402
 
 
 def asset(name: str, digest_char: str = "a") -> dict:
@@ -111,6 +111,7 @@ def stable_metadata(*, is_latest: bool = True) -> dict:
         "version": "2.0.0",
         "source_sha": "d" * 40,
         "release_tag": tag,
+        "tag": tag,
         "immutable_tag": tag,
         "immutable_tags": [tag],
         "aliases": aliases,
@@ -386,6 +387,10 @@ class RollingPolicyTests(unittest.TestCase):
         official = {"v2.0.0-a"}
         validate_metadata(stable_metadata(), official)
         validate_metadata(rolling_metadata(), official)
+        self.assertEqual(
+            expected_labels(stable_metadata())["io.github.1catrt.tag"],
+            "v2.0.0-a",
+        )
         broken_stable = stable_metadata()
         broken_stable["aliases"] = ["stable"]
         with self.assertRaisesRegex(RuntimeError, "aliases"):

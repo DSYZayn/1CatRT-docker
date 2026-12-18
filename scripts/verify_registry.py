@@ -118,13 +118,14 @@ def validate_metadata(
     require(release_tag in official_tags, "stable target is not an official release tag")
     require(immutable_tag == release_tag, "stable immutable tag differs from official tag")
     require(immutable_tags == [release_tag], "stable immutable tags are invalid")
+    require(metadata.get("tag") == release_tag, "stable metadata tag differs from official tag")
     require(isinstance(is_latest, bool), "stable metadata is_latest flag is invalid")
     expected_aliases = ["latest"] if is_latest else []
     require(aliases == expected_aliases, "stable aliases do not match is_latest")
     require(targets == immutable_tags + aliases, "stable targets do not match tags and aliases")
 
 
-def expected_labels(metadata: dict[str, Any], tag: str) -> dict[str, str]:
+def expected_labels(metadata: dict[str, Any]) -> dict[str, str]:
     upstream_ref = metadata.get("release_tag") or metadata["source_sha"]
     return {
         "org.opencontainers.image.title": "1CatRT (SM70)",
@@ -142,7 +143,7 @@ def expected_labels(metadata: dict[str, Any], tag: str) -> dict[str, str]:
         "org.opencontainers.image.base.digest": BASE_DIGEST,
         "io.github.1catrt.channel": metadata["channel"],
         "io.github.1catrt.version": metadata["version"],
-        "io.github.1catrt.tag": tag,
+        "io.github.1catrt.tag": metadata["tag"],
         "io.github.1catrt.source.sha": metadata["source_sha"],
         "io.github.1catrt.upstream.repository": metadata["repository"],
         "io.github.1catrt.upstream.ref": upstream_ref,
@@ -202,7 +203,7 @@ def validate_target(
     healthcheck = image_config.get("Healthcheck") or {}
     require(bool(healthcheck.get("Test")), f"{tag}: healthcheck is missing")
     validate_created_label(labels.get("org.opencontainers.image.created"), tag)
-    for label, expected in expected_labels(metadata, tag).items():
+    for label, expected in expected_labels(metadata).items():
         require(
             labels.get(label) == expected,
             f"{tag}: label {label} is {labels.get(label)!r}, expected {expected!r}",
