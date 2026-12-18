@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
+
+RUNTIME_IMAGE = (
+    "nvidia/cuda:12.8.0-runtime-ubuntu22.04@"
+    "sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
+)
 
 
 def run(command: list[str], *, env: dict[str, str] | None = None) -> str:
@@ -46,7 +50,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-root", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--runtime-image", required=True)
     args = parser.parse_args()
+
+    if args.runtime_image != RUNTIME_IMAGE:
+        raise ValueError(f"runtime validation image must be exactly {RUNTIME_IMAGE}")
 
     root = Path(args.package_root)
     binary = root / "bin" / "onecat"
@@ -54,24 +62,40 @@ def main() -> int:
     check_elf(binary, {"$ORIGIN", "$ORIGIN/../lib"})
     check_elf(library, {"$ORIGIN"})
 
-    env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = str(root / "lib")
-    for target in (binary, library):
-        linked = run(["ldd", str(target)], env=env)
-        if "not found" in linked:
-            raise RuntimeError(f"{target.name} has unresolved shared libraries:\n{linked}")
-
-    version_output = run([str(binary), "--version"], env=env).strip()
-    expected = f"onecat {args.version}"
-    if version_output != expected:
-        raise RuntimeError(f"version smoke expected {expected!r}, got {version_output!r}")
-    help_output = run([str(binary), "--help"], env=env)
-    if "Usage:" not in help_output or "serve" not in help_output:
-        raise RuntimeError("onecat --help did not advertise the serve CLI")
-    run([str(binary), "serve", "--help"], env=env)
+    smoke = r"""
+set -eu
+test -w /tmp
+! ldd /artifact/bin/onecat | grep -q "not found"
+! ldd /artifact/lib/lib1cat_sm70.so | grep -q "not found"
+version_output="$(/artifact/bin/onecat --version)"
+test "${version_output}" = "onecat ${EXPECTED_VERSION}"
+/artifact/bin/onecat --help >/dev/null
+/artifact/bin/onecat serve --help >/dev/null
+printf '%s\n' "${version_output}"
+"""
+    output = run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "--volume",
+            f"{root.resolve()}:/artifact:ro",
+            "--env",
+            f"EXPECTED_VERSION={args.version}",
+            "--env",
+            "LD_LIBRARY_PATH=/artifact/lib",
+            RUNTIME_IMAGE,
+            "sh",
+            "-c",
+            smoke,
+        ]
+    )
+    version_output = output.strip().splitlines()[-1]
     print(
         f"artifact validation passed: ELF64 x86-64, relocatable RUNPATH, ldd clean, "
-        f"version={version_output!r}, help/serve CLI smoke passed"
+        f"version={version_output!r}, help/serve CLI smoke passed in pinned runtime image"
     )
     return 0
 

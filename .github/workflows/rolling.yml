@@ -211,6 +211,7 @@ jobs:
           python scripts/validate_artifact.py
           --package-root "${{ runner.temp }}/rolling-unpacked/1catrt-${{ env.VERSION }}-linux-x86_64-sm70-thin"
           --version "${{ env.VERSION }}"
+          --runtime-image "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
 
       - name: Fail closed if the dated tag appeared after planning
         run: |
