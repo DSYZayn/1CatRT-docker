@@ -31,7 +31,7 @@ stable 标签策略：
 | `v2.0.0-a` | 与官方 GitHub Release 完全一致的不可变标签示例 | 否 |
 | `latest` | 最新官方 stable release | 是 |
 
-stable 绝不创建 `2.0.0`、`2.0`、`2`、`stable` 或其他自造版本别名。它可能使用的目标只有精确官方 release 标签，以及该发布为最新合格正式版时的 `latest`。手动选择旧版不会让 `latest` 回退。若不可变官方标签已经存在，工作流先核验其源码、版本、制品 digest、labels、平台、用户、环境变量和健康检查，再保留原 digest，绝不覆盖标签。推送后校验会把仓库中的每个标签归类为官方 Release 标签、stable `latest` 别名或带来源校验的 rolling 日期标签；其他标签都会失败，包括已退役的数字别名。
+stable 绝不创建 `2.0.0`、`2.0`、`2`、`stable` 或其他自造版本别名。它可能使用的目标只有精确官方 release 标签，以及该发布为最新合格正式版时的 `latest`。手动选择旧版不会让 `latest` 回退。若不可变官方标签已经存在，工作流先核验其源码、版本、制品 digest、labels、平台、用户、环境变量和健康检查，再保留原 digest，绝不覆盖标签。早期策略留下的三个数字别名现已删除。推送后校验会把仓库中的每个标签归类为官方 Release 标签、stable `latest` 别名或带来源校验的 rolling 日期标签；其他标签都会失败。
 
 ### 2. 官方 main 的 rolling snapshot
 

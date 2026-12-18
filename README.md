@@ -31,7 +31,7 @@ Stable tag policy:
 | `v2.0.0-a` | Example immutable tag identical to the official GitHub Release tag | No |
 | `latest` | Newest official stable release | Yes |
 
-Stable never creates `2.0.0`, `2.0`, `2`, `stable`, or another invented version alias. Its only possible targets are the exact official release tag and `latest` when that release is the newest eligible formal release. A manual request for an older release never moves `latest` backwards. If the immutable official tag already exists, the workflow first verifies its source, version, artifact digest, labels, platform, user, environment, and health check, then preserves that digest; it never overwrites the tag. Post-push verification classifies every registry tag as an official Release tag, the stable `latest` alias, or a provenance-checked rolling date tag. Other tags fail validation, including retired numeric aliases.
+Stable never creates `2.0.0`, `2.0`, `2`, `stable`, or another invented version alias. Its only possible targets are the exact official release tag and `latest` when that release is the newest eligible formal release. A manual request for an older release never moves `latest` backwards. If the immutable official tag already exists, the workflow first verifies its source, version, artifact digest, labels, platform, user, environment, and health check, then preserves that digest; it never overwrites the tag. The three retired numeric aliases from the earlier policy have been removed. Post-push verification classifies every registry tag as an official Release tag, the stable `latest` alias, or a provenance-checked rolling date tag; other tags fail validation.
 
 ### 2. Rolling snapshots from official main
 
