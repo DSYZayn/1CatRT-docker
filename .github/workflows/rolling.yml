@@ -2,7 +2,7 @@ name: Publish rolling snapshot
 
 on:
   schedule:
-    - cron: "47 3 * * *"
+    - cron: "0 21 * * *"
   workflow_dispatch:
 
 permissions:
