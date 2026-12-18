@@ -1,0 +1,6 @@
+*
+!artifact/
+!artifact/**
+!licenses/
+!licenses/**
+!provenance.json

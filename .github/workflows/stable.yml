@@ -1,0 +1,200 @@
+name: Publish stable
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Official stable V2 version (2.x.y); empty selects the newest stable release"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: 1catrt-stable-publish
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/dsyzayn/1catrt
+
+jobs:
+  resolve:
+    name: Resolve official stable release
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      immutable_tag: ${{ steps.resolve.outputs.immutable_tag }}
+      targets: ${{ steps.resolve.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Select and validate an official stable release
+        id: resolve
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/resolve_stable.py
+          --requested "${{ inputs.version }}"
+          --output "${{ runner.temp }}/stable-resolved.json"
+          --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-release-metadata
+          path: ${{ runner.temp }}/stable-resolved.json
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Verify artifact and publish linux/amd64 image
+    needs: resolve
+    runs-on: ubuntu-22.04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+      IMMUTABLE_TAG: ${{ needs.resolve.outputs.immutable_tag }}
+      SMOKE_IMAGE: ghcr.io/dsyzayn/1catrt:smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-release-metadata
+          path: ${{ runner.temp }}/metadata
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Download and strictly verify official release assets
+        run: >-
+          python scripts/fetch_stable.py
+          --metadata "${{ runner.temp }}/metadata/stable-resolved.json"
+          --work-dir "${{ runner.temp }}/stable-work"
+
+      - name: Stage the shared image build context
+        id: stage
+        run: |
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          package_root="${RUNNER_TEMP}/stable-work/extracted/1catrt-${VERSION}-linux-x86_64-sm70-thin"
+          tarball="${RUNNER_TEMP}/stable-work/downloads/1catrt-${VERSION}-linux-x86_64-sm70-thin.tar.gz"
+          python scripts/stage_artifact.py \
+            --package-root "${package_root}" \
+            --tarball "${tarball}" \
+            --metadata "${RUNNER_TEMP}/metadata/stable-resolved.json" \
+            --tag "${IMMUTABLE_TAG}" \
+            --created "${created}" \
+            --out-dir "${RUNNER_TEMP}/image-context" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Validate ELF, dependencies, version, and CLI
+        run: >-
+          python scripts/validate_artifact.py
+          --package-root "${{ runner.temp }}/stable-work/extracted/1catrt-${{ env.VERSION }}-linux-x86_64-sm70-thin"
+          --version "${{ env.VERSION }}"
+
+      - name: Check whether the immutable version tag already exists
+        id: existing
+        run: |
+          set +e
+          digest="$(python scripts/registry.py digest "${IMAGE}" "${IMMUTABLE_TAG}")"
+          code="$?"
+          set -e
+          if [[ "${code}" -eq 0 ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "immutable ${IMAGE}:${IMMUTABLE_TAG} already exists at ${digest}; it will not be overwritten"
+          elif [[ "${code}" -eq 3 ]]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "registry lookup failed with exit code ${code}" >&2
+            exit "${code}"
+          fi
+
+      - name: Build and smoke-test the image
+        if: steps.existing.outputs.exists == 'false'
+        run: |
+          bash scripts/docker_build.sh \
+            "${RUNNER_TEMP}/image-context" \
+            "${GITHUB_WORKSPACE}" \
+            "${SMOKE_IMAGE}"
+          bash scripts/smoke_image.sh \
+            "${SMOKE_IMAGE}" \
+            "${VERSION}" \
+            "stable" \
+            "${SOURCE_SHA}" \
+            "${IMMUTABLE_TAG}" \
+            "${{ steps.stage.outputs.artifact_sha256 }}"
+
+      - name: Push immutable tag first, then its moving aliases
+        if: steps.existing.outputs.exists == 'false'
+        run: |
+          mapfile -t target_tags < <(
+            python -c 'import json,sys; sys.stdout.write("\n".join(json.load(open(sys.argv[1]))["targets"]))' \
+              "${RUNNER_TEMP}/image-context/metadata.json"
+          )
+          for tag in "${target_tags[@]}"; do
+            docker tag "${SMOKE_IMAGE}" "${IMAGE}:${tag}"
+            docker push "${IMAGE}:${tag}"
+          done
+
+      - name: Repair moving aliases without overwriting an existing immutable tag
+        if: steps.existing.outputs.exists == 'true'
+        run: |
+          mapfile -t aliases < <(
+            python -c 'import json,sys; sys.stdout.write("\n".join(json.load(open(sys.argv[1]))["aliases"]))' \
+              "${RUNNER_TEMP}/image-context/metadata.json"
+          )
+          if [[ "${#aliases[@]}" -gt 0 ]]; then
+            python scripts/registry.py retag "${IMAGE}" "${IMMUTABLE_TAG}" "${aliases[@]}"
+          fi
+
+      - name: Resolve final published digest
+        id: final_digest
+        run: |
+          if [[ "${{ steps.existing.outputs.exists }}" == "true" ]]; then
+            digest="${{ steps.existing.outputs.digest }}"
+          else
+            digest="$(python scripts/registry.py digest "${IMAGE}" "${IMMUTABLE_TAG}")"
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "${digest}" > "${RUNNER_TEMP}/final-digest.txt"
+
+      - name: Verify GHCR tags, manifest, platform, labels, and configuration
+        run: >-
+          python scripts/verify_registry.py
+          --image "${IMAGE}"
+          --metadata "${{ runner.temp }}/image-context/metadata.json"
+          --expected-digest "${{ steps.final_digest.outputs.digest }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-release-evidence
+          path: |
+            ${{ runner.temp }}/image-context/metadata.json
+            ${{ runner.temp }}/final-digest.txt
+          retention-days: 14
+          if-no-files-found: error

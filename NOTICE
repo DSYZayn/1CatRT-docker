@@ -1,0 +1,12 @@
+1CatRT-docker
+Copyright 2026 DSYZayn
+
+This repository provides community packaging and publication workflows for
+1CatRT. Container images built here contain unmodified build artifacts from
+the 1CatAI/1CatRT project, which is licensed under the Apache License 2.0.
+
+Upstream project: https://github.com/1CatAI/1CatRT
+
+This repository is not an official 1CatAI release channel. NVIDIA CUDA
+runtime components included by the pinned NVIDIA base image remain subject to
+their own license terms.

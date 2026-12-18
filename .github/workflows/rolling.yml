@@ -1,0 +1,272 @@
+name: Publish rolling snapshot
+
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: 1catrt-rolling-publish
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/dsyzayn/1catrt
+
+jobs:
+  plan:
+    name: Resolve main and plan an immutable dated snapshot
+    runs-on: ubuntu-22.04
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      version: ${{ steps.plan.outputs.version }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      artifact_upload_name: ${{ steps.plan.outputs.artifact_upload_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve official main and check for an existing source or tag collision
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/plan_rolling.py
+          --image "${IMAGE}"
+          --output "${{ runner.temp }}/rolling-plan.json"
+          --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rolling-plan
+          path: ${{ runner.temp }}/rolling-plan.json
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    name: Compile SM70 AOT and Rust release
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    container:
+      image: nvidia/cuda:12.8.0-devel-ubuntu22.04@sha256:54f18e2a8e1b3d03f77b9a6dc905533da46ac93a5513f10e8ba8e560db9fa5ab
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      RUSTUP_HOME: /usr/local/rustup
+      CARGO_HOME: /usr/local/cargo
+      ONECAT_RELEASE_BUILD: "1"
+      ONECAT_SM70_LIB_DIR: /build/cpp
+      CARGO_TARGET_DIR: /build/cargo-target
+    steps:
+      - name: Install build prerequisites in the CUDA devel container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build curl ca-certificates git \
+            pkg-config libssl-dev patchelf file binutils
+          rm -rf /var/lib/apt/lists/*
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: 1CatAI/1CatRT
+          ref: ${{ needs.plan.outputs.source_sha }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install the Rust toolchain pinned by upstream
+        run: |
+          rust_channel="$(awk -F'"' '/^channel/{print $2; exit}' upstream/rust-toolchain.toml)"
+          test -n "${rust_channel}"
+          curl -sSf https://sh.rustup.rs | sh -s -- -y \
+            --default-toolchain "${rust_channel}" --profile minimal
+          echo "/usr/local/cargo/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
+
+      - name: Compile AOT SM70 library and check ELF hygiene
+        run: |
+          cmake -S upstream/csrc/sm70 -B /build/cpp -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CUDA_ARCHITECTURES=70
+          cmake --build /build/cpp -j"$(nproc)"
+          ctest --test-dir /build/cpp -R test_abi_layout --output-on-failure
+          bash upstream/tools/v2/check_v2_hygiene.sh --check-elf /build/cpp
+          cuobjdump --list-elf /build/cpp/lib1cat_sm70.so | tee /build/sm70-aot.txt
+          grep -Eq 'sm_70' /build/sm70-aot.txt
+          if grep -Eq 'sm_(75|80|86|89|90|100|120)' /build/sm70-aot.txt; then
+            echo "unexpected non-SM70 AOT architecture found" >&2
+            exit 1
+          fi
+
+      - name: Compile the locked Rust release and audit SM70 PTX
+        run: |
+          cargo build --manifest-path upstream/crates/Cargo.toml --release --locked --bin onecat
+          bash upstream/tools/v2/check_v2_hygiene.sh --check-elf /build/cargo-target/release
+          LD_LIBRARY_PATH=/build/cpp \
+            /build/cargo-target/release/onecat audit-ptx /build/cpp/lib1cat_sm70.so \
+            --strict --json-out /build/sm70-ptx-audit.json
+
+      - name: Package the small thin release artifact
+        run: |
+          mkdir -p /build/dist
+          bash upstream/tools/v2/package_release.sh --thin \
+            /build/cargo-target/release/onecat \
+            /build/cpp/lib1cat_sm70.so \
+            /build/dist
+          artifact="/build/dist/1catrt-${{ needs.plan.outputs.version }}-linux-x86_64-sm70-thin.tar.gz"
+          test -s "${artifact}"
+          test -s "${artifact}.sha256"
+          (cd /build/dist && sha256sum --check "$(basename "${artifact}").sha256")
+          ls -lh /build/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.artifact_upload_name }}
+          path: |
+            /build/dist/1catrt-${{ needs.plan.outputs.version }}-linux-x86_64-sm70-thin.tar.gz
+            /build/dist/1catrt-${{ needs.plan.outputs.version }}-linux-x86_64-sm70-thin.tar.gz.sha256
+            /build/sm70-aot.txt
+            /build/sm70-ptx-audit.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    name: Build and publish linux/amd64 image on a fresh runner
+    needs: [plan, build]
+    if: needs.plan.outputs.should_build == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-22.04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      ARTIFACT_NAME: 1catrt-${{ needs.plan.outputs.version }}-linux-x86_64-sm70-thin.tar.gz
+      SMOKE_IMAGE: ghcr.io/dsyzayn/1catrt:smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rolling-plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.artifact_upload_name }}
+          path: ${{ runner.temp }}/build-output
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Verify and unpack the artifact produced by the compile runner
+        run: |
+          tarball="$(find "${RUNNER_TEMP}/build-output" -type f -name "${ARTIFACT_NAME}" -print -quit)"
+          test -n "${tarball}"
+          python scripts/unpack_artifact.py \
+            --tarball "${tarball}" \
+            --work-dir "${RUNNER_TEMP}/rolling-unpacked" \
+            --version "${VERSION}"
+
+      - name: Stage the same image context and Dockerfile used by stable
+        id: stage
+        run: |
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tarball="$(find "${RUNNER_TEMP}/build-output" -type f -name "${ARTIFACT_NAME}" -print -quit)"
+          package_root="${RUNNER_TEMP}/rolling-unpacked/1catrt-${VERSION}-linux-x86_64-sm70-thin"
+          python scripts/stage_artifact.py \
+            --package-root "${package_root}" \
+            --tarball "${tarball}" \
+            --metadata "${RUNNER_TEMP}/plan/rolling-plan.json" \
+            --tag "${TAG}" \
+            --created "${created}" \
+            --out-dir "${RUNNER_TEMP}/image-context" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Validate ELF, dependencies, version, and CLI
+        run: >-
+          python scripts/validate_artifact.py
+          --package-root "${{ runner.temp }}/rolling-unpacked/1catrt-${{ env.VERSION }}-linux-x86_64-sm70-thin"
+          --version "${{ env.VERSION }}"
+
+      - name: Fail closed if the dated tag appeared after planning
+        run: |
+          set +e
+          python scripts/registry.py digest "${IMAGE}" "${TAG}" >/dev/null
+          code="$?"
+          set -e
+          if [[ "${code}" -eq 0 ]]; then
+            echo "ERROR: ${IMAGE}:${TAG} appeared after planning; refusing to overwrite it" >&2
+            exit 1
+          fi
+          if [[ "${code}" -ne 3 ]]; then
+            echo "registry lookup failed with exit code ${code}" >&2
+            exit "${code}"
+          fi
+
+      - name: Build and smoke-test the final image
+        run: |
+          bash scripts/docker_build.sh \
+            "${RUNNER_TEMP}/image-context" \
+            "${GITHUB_WORKSPACE}" \
+            "${SMOKE_IMAGE}"
+          bash scripts/smoke_image.sh \
+            "${SMOKE_IMAGE}" \
+            "${VERSION}" \
+            "rolling" \
+            "${SOURCE_SHA}" \
+            "${TAG}" \
+            "${{ steps.stage.outputs.artifact_sha256 }}"
+
+      - name: Push the single immutable dated tag
+        run: |
+          docker tag "${SMOKE_IMAGE}" "${IMAGE}:${TAG}"
+          docker push "${IMAGE}:${TAG}"
+
+      - name: Resolve final published digest
+        id: final_digest
+        run: |
+          digest="$(python scripts/registry.py digest "${IMAGE}" "${TAG}")"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "${digest}" > "${RUNNER_TEMP}/final-digest.txt"
+
+      - name: Verify registry metadata and that latest did not move
+        run: >-
+          python scripts/verify_registry.py
+          --image "${IMAGE}"
+          --metadata "${{ runner.temp }}/image-context/metadata.json"
+          --expected-digest "${{ steps.final_digest.outputs.digest }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rolling-release-evidence
+          path: |
+            ${{ runner.temp }}/image-context/metadata.json
+            ${{ runner.temp }}/final-digest.txt
+            ${{ runner.temp }}/build-output/sm70-aot.txt
+            ${{ runner.temp }}/build-output/sm70-ptx-audit.json
+          retention-days: 14
+          if-no-files-found: error
