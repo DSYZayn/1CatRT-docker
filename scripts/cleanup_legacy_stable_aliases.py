@@ -49,16 +49,17 @@ def main() -> int:
     matches = [
         version
         for version in versions
-        if args.official_tag in tags_for(version) and retired.intersection(tags_for(version))
+        if retired.intersection(tags_for(version))
+        and tags_for(version).isdisjoint({args.official_tag, "latest"})
     ]
     if len(matches) != 1:
         raise RuntimeError(
-            f"expected exactly one package version with {args.official_tag} and retired aliases; "
-            f"found {len(matches)}"
+            "expected exactly one retired numeric-only package version after the new image "
+            f"received {args.official_tag} and latest; found {len(matches)}"
         )
     target = matches[0]
     tags = tags_for(target)
-    allowed = retired | {args.official_tag, "latest"}
+    allowed = retired
     if not tags.issubset(allowed) or not retired.issubset(tags):
         raise RuntimeError(f"refusing unexpected package tag set: {sorted(tags)}")
 

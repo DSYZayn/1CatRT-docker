@@ -1,124 +1,124 @@
 # 1CatRT-docker
 
-面向 NVIDIA Tesla V100（SM70）的 1CatRT 社区容器打包与自动发布仓库。本仓库只负责获取、校验、构建和发布 `linux/amd64` 镜像，不修改 [1CatAI/1CatRT](https://github.com/1CatAI/1CatRT) 源码。
+Community container packaging and automated publication for the NVIDIA Tesla V100 (SM70) build of 1CatRT. This repository acquires, verifies, builds, and publishes `linux/amd64` images without modifying the source code in [1CatAI/1CatRT](https://github.com/1CatAI/1CatRT).
 
-镜像统一发布到：
+All images are published to:
 
 ```text
 ghcr.io/dsyzayn/1catrt
 ```
 
-## 发布通道
+## Publication channels
 
-### 1. 官方 stable
+Documentation languages: [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md).
 
-`Publish stable` 每天轮询官方 `1CatAI/1CatRT` Releases，只接受同时满足以下条件的版本：
+### 1. Official stable
 
-- GitHub release 的 `draft=false` 且 `prerelease=false`；
-- 标签严格匹配 `v2.x.y`，其中 `x`、`y` 是无前导零的十进制非负整数；
-- 官方 release 同时提供
-  `1catrt-<version>-linux-x86_64-sm70-thin.tar.gz` 和对应 `.sha256`；
-- 两个资产的 GitHub asset `state`、`size`、`digest` 完整，且下载内容与 GitHub 报告的 SHA-256、大小完全一致。
+`Publish stable` polls official `1CatAI/1CatRT` Releases every day and accepts only versions that satisfy all of these conditions:
 
-`workflow_dispatch` 可留空以选择最新官方 stable，也可指定 `2.x.y` 或 `v2.x.y`。指定版本同样必须存在于官方非 draft、非 prerelease Releases 中。
+- the GitHub release has `draft=false` and `prerelease=false`;
+- the tag strictly matches `v2.x.y`, where `x` and `y` are decimal non-negative integers without leading zeroes;
+- the official release provides both `1catrt-<version>-linux-x86_64-sm70-thin.tar.gz` and its `.sha256` sidecar;
+- both assets have complete GitHub `state`, `size`, and `digest` metadata, and the downloaded bytes match the GitHub-reported SHA-256 and size exactly.
 
-stable 标签规则：
+`workflow_dispatch` may be left empty to select the newest official stable release, or it may receive `2.x.y` or `v2.x.y`. A requested version must still exist as an official non-draft, non-prerelease GitHub release.
 
-| 标签 | 含义 | 是否移动 |
+Stable tag policy:
+
+| Tag | Meaning | Moving |
 | --- | --- | --- |
-| `v2.0.0` | 与官方 GitHub Release 完全一致的不可变标签 | 否 |
-| `latest` | 最新官方 stable | 是 |
+| `v2.0.0` | Immutable tag identical to the official GitHub Release tag | No |
+| `latest` | Newest official stable release | Yes |
 
-stable 不创建 `2.0.0`、`2.0`、`2` 等任何自造版本别名；一般形式只有官方 `vX.Y.Z` 与绑定最新官方 stable 的 `latest`。`latest` 只前进，不回退。例如手动重发较旧的 `v2.0.0` 时，只检查/保留其官方标签，不会把 `latest` 指回旧版本。若官方标签已存在，工作流不会覆盖它；它只会把 `latest` 通过 Registry API 字节级重定向到既有 manifest digest。旧策略曾创建的纯数字别名已通过 GitHub Packages API 清理，推送后校验会拒绝任何残留。
+Stable does not create `2.0.0`, `2.0`, `2`, or any other invented version alias. In general, its only tags are the official `vX.Y.Z` tag and `latest` when that version is the newest official stable release. `latest` only moves forward. For example, manually republishing an older `v2.0.0` checks or preserves its official tag and does not point `latest` back to the older release. If the official tag already exists, the workflow never overwrites it; it only retags `latest` byte-for-byte to the existing manifest digest through the Registry API. Numeric aliases created by an earlier policy have been removed through the GitHub Packages API, and post-push verification rejects any remaining alias.
 
-### 2. 官方 main 的 rolling snapshot
+### 2. Rolling snapshots from official main
 
-`Publish rolling snapshot` 每天从 `1CatAI/1CatRT` 的 `main` 解析精确的 40 位提交 SHA，在该 SHA 上读取 `crates/Cargo.toml` 的 `[workspace.package].version`，并生成：
+`Publish rolling snapshot` resolves the exact 40-character commit SHA of `1CatAI/1CatRT` `main`, reads `[workspace.package].version` from `crates/Cargo.toml` at that SHA, and derives:
 
 ```text
 v<version>-<YYYYMMDD>
 ```
 
-日期固定按 `Asia/Shanghai`（UTC+08:00）计算。例如：
+The date always uses `Asia/Shanghai` (UTC+08:00). For example:
 
 ```text
 v2.0.0-20261218
 ```
 
-rolling 标签规则：
+Rolling tag policy:
 
-- 每次成功构建只发布一个日期标签，该标签不可变，不附带任何移动别名；
-- 不创建 `nightly`、`v2-nightly` 或 `nightly-<sha>` 标签或别名；
-- 不创建也不更新 `latest`；
-- 若同一精确提交 SHA 已经以任一日期标签发布，则跳过，不重复构建；
-- 若目标日期标签已存在且属于不同 SHA，或已有镜像没有可验证的来源标签，则明确失败，绝不覆盖；
-- 同一天内容冲突时采用失败策略，不追加 `.1` 后缀。
+- each successful build publishes one immutable dated tag and no moving alias;
+- it never creates `nightly`, `v2-nightly`, or `nightly-<sha>` tags or aliases;
+- it never creates or updates `latest`;
+- if the exact source SHA has already been published under any dated tag, the run is skipped;
+- if the target date tag belongs to a different SHA, or an existing image has no verifiable provenance label, the run fails explicitly instead of overwriting;
+- a same-day content collision fails closed; no `.1` suffix is added.
 
-rolling 不是机械比较“昨天与今天的 main”。发布计划会从 GHCR 读取所有日期标签的 OCI
-`io.github.1catrt.source.sha` 与 `org.opencontainers.image.created`，选择最近一次成功发布的 rolling 镜像作为基线，再比较该基线提交树与当前官方 main 提交树之间的全部累积变化。因此即使先累积多个 docs-only commit、之后才出现 runtime commit，仍会检测到并构建。
+Rolling is not a mechanical comparison of yesterday's `main` with today's `main`. The publication planner reads `io.github.1catrt.source.sha` and `org.opencontainers.image.created` from every dated rolling image in GHCR, selects the most recently published rolling image as the baseline, and compares the complete accumulated Git tree difference from that baseline commit to current official `main`. Consequently, multiple docs-only commits followed later by a runtime commit are still detected and built.
 
-只有下列真实参与 `onecat`、`lib1cat_sm70.so` 或 thin 制品打包的输入变化才会触发构建：
+Only changes to inputs that actually participate in building `onecat`, `lib1cat_sm70.so`, or the thin package trigger a build:
 
-- `crates/**`（工作区、锁文件、Rust 源码与依赖配置）；
-- `csrc/sm70/**`（CMake 配置、运行库与 AOT SM70 内核）；
-- `rust-toolchain.toml`；
-- `LICENSE`、`NOTICE`（打包进 thin 制品和镜像）；
-- 上游 V2 构建实际调用的 `tools/v2/check_v2_hygiene.sh` 与 `tools/v2/package_release.sh`。
+- `crates/**` (workspace configuration, lockfile, Rust source, and dependency configuration);
+- `csrc/sm70/**` (CMake configuration, runtime library, and AOT SM70 kernels);
+- `rust-toolchain.toml`;
+- `LICENSE` and `NOTICE` (included in the thin package and image);
+- `tools/v2/check_v2_hygiene.sh` and `tools/v2/package_release.sh`, which are actually invoked by the upstream V2 build.
 
-README、docs、benchmarks、CHANGELOG、上游 CI workflow 或其他不进入构建/打包的脚本变化不会触发镜像更新。无 rolling 基线时首次发布；当前 main SHA 已出现在任一 rolling 标签时幂等跳过；tree 无变化或累积变化中没有任何上述构建输入时也跳过，不创建当天标签、不推送。若累积变化包含构建输入且目标日期标签属于另一 SHA，仍按不可覆盖规则失败。
+Changes to README files, docs, benchmarks, CHANGELOG, upstream CI workflows, or other scripts that do not enter the build/package do not trigger an image update. The first run has no rolling baseline and publishes an initial snapshot. A current `main` SHA already present on any rolling tag is skipped idempotently. An unchanged tree, or accumulated changes containing none of the build inputs above, is also skipped without creating that day's tag or pushing anything. If accumulated changes do contain a build input and the target date tag belongs to another SHA, the immutable-tag collision rule still fails the run.
 
-rolling 镜像的 OCI label 明确写入
-`io.github.1catrt.v100-hardware-validated=false`。滚动快照来自尚未发布为 stable 的 `main`，只完成编译、ELF/依赖/版本/CLI 与容器结构 smoke test，**未经 V100 实机验证**。stable 容器同样未在本仓库 CI 中进行 GPU 硬件测试；stable 的源码与官方制品身份由官方 release 和校验链确定。
+The rolling image label `io.github.1catrt.v100-hardware-validated=false` is explicit. A rolling snapshot comes from `main` before it is published as stable. It passes compilation, ELF/dependency/version/CLI checks, and container-structure smoke tests, but it has not been validated on a physical V100. The stable container is also not GPU-hardware-tested by this repository's CI; its source and official-artifact identity are established by the official release and verification chain.
 
-## 调度
+## Schedules
 
-两个工作流都同时配置每日 cron 和 `workflow_dispatch`：
+Both publication workflows configure a daily cron and `workflow_dispatch`:
 
-| 工作流 | Cron（UTC） | 北京时间 |
+| Workflow | Cron (UTC) | Asia/Shanghai |
 | --- | --- | --- |
-| stable | `17 2 * * *` | 每日 10:17 |
-| rolling | `47 3 * * *` | 每日 11:47 |
+| stable | `17 2 * * *` | Daily 10:17 |
+| rolling | `47 3 * * *` | Daily 11:47 |
 
-GitHub Actions 的定时队列可能延迟，cron 表示已启用的每日调度配置，不代表 GitHub 会在整点自然触发。`workflow_dispatch` 走与 cron 相同的解析、校验、构建和发布路径。
+GitHub Actions scheduling can be delayed. A cron entry proves that daily scheduling is configured; it does not mean GitHub will trigger exactly on the minute. `workflow_dispatch` follows the same resolution, validation, build, and publication path as cron.
 
-## rolling 构建与发布隔离
+## Rolling build and publication isolation
 
-rolling 路线分为三个 Job：
+The rolling route has three jobs:
 
-1. `plan`：解析官方 `main` 的精确 SHA、版本、日期标签和 GHCR rolling 基线；比较基线到 main 的累积 tree diff，判断是否真的存在构建输入变化，并记录 rolling 开始前的 `latest` digest。
-2. `build`：在标准 GitHub-hosted `ubuntu-22.04` Runner 的 CUDA 12.8 devel 容器中运行 CMake/Ninja AOT SM70 与锁定依赖的 Rust release 构建，检查 ABI、ELF hygiene、AOT `sm_70` 和 PTX zero-spill，并上传 thin 小制品。
-3. `publish`：在一个全新标准 Runner 下载小制品，使用与 stable 完全相同的 Dockerfile 和目录布局构建镜像、执行 smoke test、推送唯一的日期标签，并核对 `latest` 的 digest 与 plan 阶段记录完全一致。
+1. `plan` resolves official `main`, its exact SHA, version, dated tag, GHCR rolling baseline, and accumulated build-input changes; it also records the `latest` digest before rolling publication.
+2. `build` runs CMake/Ninja AOT SM70 and the locked Rust release build inside the CUDA 12.8 devel container on a standard GitHub-hosted `ubuntu-22.04` runner, checks ABI, ELF hygiene, AOT `sm_70`, and PTX zero-spill, then uploads a small thin artifact.
+3. `publish` downloads that artifact on a fresh standard runner, constructs the image with exactly the same Dockerfile and layout as stable, runs smoke tests, pushes only the immutable dated tag, and verifies that `latest` has exactly the digest recorded during planning.
 
-编译 Job 使用的 devel 容器固定为：
+The devel container used by the compile job is pinned to:
 
 ```text
 nvidia/cuda:12.8.0-devel-ubuntu22.04@sha256:54f18e2a8e1b3d03f77b9a6dc905533da46ac93a5513f10e8ba8e560db9fa5ab
 ```
 
-最终镜像的 base 是精确固定 digest 的最小 Ubuntu 22.04：
+The final image base is the digest-pinned minimal Ubuntu 22.04 image:
 
 ```text
 ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 ```
 
-`onecat` 不需要 CUDA toolkit、编译器或 NVIDIA 驱动，但 thin 制品动态依赖 `libcudart.so.12`、`libcublas.so.12`、`libcublasLt.so.12`。Dockerfile 因此把下列精确固定的 CUDA runtime 镜像只作为取库阶段，只复制这三个运行库及其同版本文件到最小 Ubuntu 最终阶段：
+`onecat` does not require the CUDA toolkit, compiler, or NVIDIA driver, but the thin artifact dynamically links `libcudart.so.12`, `libcublas.so.12`, and `libcublasLt.so.12`. The Dockerfile therefore uses the following exact CUDA runtime image only as a library-source stage and copies only those three runtime libraries and their same-version files into the minimal Ubuntu final stage:
 
 ```text
 nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922
 ```
 
-最终阶段不安装 apt 包、curl 或编译工具链；健康检查使用 Ubuntu 自带 bash 的 `/dev/tcp` 直接请求 `/health`。这种最小化不会改变 GPU 计算内核或吞吐，但能减少最终镜像体积、拉取量和容器启动开销。Dockerfile 同时使用 `--platform=linux/amd64`；发布 Job 也只构建和推送 `linux/amd64` manifest。
+The final stage installs no apt packages, curl, or compiler toolchain. Its health check uses the Ubuntu-provided bash `/dev/tcp` feature to request `/health` directly. This minimization does not change GPU kernels or throughput, but it reduces final image size, pull volume, and container startup overhead. The Dockerfile and publication jobs use `linux/amd64` only.
 
-## 镜像内容与运行
+## Image contents and execution
 
-镜像不包含 Python、PyTorch、Triton JIT 或编译工具链，只包含：
+The image contains no Python, PyTorch, Triton JIT, or compiler toolchain. It contains only:
 
 - `/usr/local/bin/onecat`
 - `/usr/local/lib/lib1cat_sm70.so`
-- 上游 `LICENSE`、`NOTICE`
+- the three required CUDA runtime shared libraries
+- upstream `LICENSE` and `NOTICE`
 - `/usr/local/share/1catrt/provenance.json`
 
-默认用户为 `onecat:onecat`（UID/GID 1000）。`/var/cache/onecat` 和 `/var/cache/onecat/packs` 归该用户所有且可写，`/models` 为模型挂载点。镜像设置：
+The default user is `onecat:onecat` (UID/GID 1000). `/var/cache/onecat` and `/var/cache/onecat/packs` are owned by that user and writable; `/models` is the model mount point. The image sets:
 
 ```text
 LD_LIBRARY_PATH=/usr/local/lib
@@ -126,7 +126,7 @@ ONECAT_BACKEND_LIB_DIR=/usr/local/lib
 ONECAT_CACHE_DIR=/var/cache/onecat/packs
 ```
 
-镜像暴露 `18000/tcp`，内置通过 bash `/dev/tcp` 请求 `http://127.0.0.1:18000/health` 的 Docker `HEALTHCHECK`。默认 `ENTRYPOINT` 为 `onecat`，默认命令为 `doctor`。运行服务时覆盖命令，例如：
+The image exposes `18000/tcp` and has a Docker `HEALTHCHECK` that requests `http://127.0.0.1:18000/health` through bash `/dev/tcp`. Its default `ENTRYPOINT` is `onecat` and its default command is `doctor`. Override the command to serve:
 
 ```bash
 docker run --rm --gpus all \
@@ -137,37 +137,37 @@ docker run --rm --gpus all \
   serve --model /models/<model> --host 0.0.0.0 --port 18000
 ```
 
-若使用 root 创建的宿主机目录作为 cache bind mount，需要先修正目录所有权；更推荐使用命名卷。镜像会校验 ELF64 x86-64、动态链接完整性、`onecat --version`、`--help`、`serve --help`、非 root UID、cache 可写、健康检查和关键 label。
+If a host directory created by root is used as a cache bind mount, correct its ownership first; a named volume is recommended. Image validation checks ELF64 x86-64, dynamic-link completeness, `onecat --version`, `--help`, `serve --help`, a non-root UID, cache writability, the health check, and key labels.
 
-## 校验与来源 label
+## Verification and provenance labels
 
-stable 在构建前交叉验证：
+Before building stable, the workflow cross-checks:
 
-1. GitHub release 的 draft/prerelease 状态与严格 `v2.x.y` 标签；
-2. 资产名称、GitHub asset size 与 GitHub asset `sha256:` digest；
-3. 下载后的 tarball 和 `.sha256` 资产分别与 GitHub digest/size 一致；
-4. `.sha256` 只包含一行，文件名与 tarball 完全一致，摘要与 GitHub tarball digest 一致；
-5. 安全解包后，包内 `SHA256SUMS` 覆盖且精确匹配 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`。
+1. GitHub release draft/prerelease status and the strict `v2.x.y` tag;
+2. asset names, GitHub asset sizes, and GitHub asset `sha256:` digests;
+3. the downloaded tarball and `.sha256` asset independently against GitHub digest and size metadata;
+4. that `.sha256` contains one line, names the exact tarball, and matches the GitHub tarball digest;
+5. after safe extraction, that the package `SHA256SUMS` covers and exactly matches `bin/onecat`, `lib/lib1cat_sm70.so`, `install.sh`, `LICENSE`, and `NOTICE`.
 
-rolling 在编译后验证 sidecar checksum 和同一包内 `SHA256SUMS`，最终 Job 再独立验证一次。两种通道都通过同一 Dockerfile 写入以下来源与构建信息：
+After compilation, rolling verifies the sidecar checksum and the same internal `SHA256SUMS`; the fresh publication job verifies the downloaded artifact again. Both routes write provenance through the same Dockerfile:
 
 - `org.opencontainers.image.{title,description,version,revision,created,source,url,documentation,vendor,licenses,base.name,base.digest}`
 - `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,cuda.source.image,sm70.aot,platform,v100-hardware-validated}`
 
-推送后，工作流通过 GHCR Registry API 重新读取每个目标标签的 manifest、config 与 labels，核对平台、用户、环境变量、healthcheck、标签集合和 digest；rolling 还会核对 `latest` 前后 digest 相同。
+After push, the workflow reads each target tag's manifest, config, and labels back from the GHCR Registry API and verifies platform, user, environment, health check, tag set, and digest. Rolling also verifies that the `latest` digest before and after publication is identical.
 
-## 兼容性
+## Compatibility
 
-本仓库使用独立 GitHub 仓库、工作流和 GHCR 命名空间 `ghcr.io/dsyzayn/1catrt`。它不会修改、重命名、重定向或重新打标签旧仓库中的内容，也不会改动旧 GHCR 镜像路径。旧镜像的拉取地址和标签语义保持不变；需要新打包方式时显式改用新命名空间。
+This repository uses a separate GitHub repository, workflows, and GHCR namespace `ghcr.io/dsyzayn/1catrt`. It does not modify, rename, redirect, or retag content in legacy repositories and does not change legacy GHCR image paths. Existing image pull addresses and tag semantics remain unchanged; users opt into the new packaging path by explicitly switching to the new namespace.
 
-本仓库不是 `1CatAI/1CatRT` 的官方发布仓库；stable 镜像是对官方 release 制品的可追溯容器封装，rolling 镜像是对官方 `main` 精确提交的社区快照。
+This is not an official `1CatAI/1CatRT` release repository. Stable images are traceable container packaging of official release artifacts; rolling images are community snapshots of exact official `main` commits.
 
-## 本地检查
+## Local checks
 
-发布策略测试不依赖第三方 Python 包：
+Release-policy tests require no third-party Python packages:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions 工作流应使用 `actionlint` 检查。真实发布只能由 GitHub Actions 中的 Docker/GHCR 环境完成；本地无需运行 Docker daemon，可使用 `scripts/registry.py` 或匿名 Registry API 检查远端 manifest。
+GitHub Actions workflows should be checked with `actionlint`. Real publication must run in GitHub Actions with Docker/GHCR. A local Docker daemon is not required to inspect remote manifests; use `scripts/registry.py` or the anonymous Registry API.

@@ -12,8 +12,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  remove-retired-stable-aliases:
+  migrate-stable-tags:
     runs-on: ubuntu-22.04
+    env:
+      IMAGE: ghcr.io/dsyzayn/1catrt
+      GITHUB_TOKEN: ${{ github.token }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+      SMOKE_IMAGE: ghcr.io/dsyzayn/1catrt:maintenance-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
 
@@ -21,14 +27,88 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Remove the package version that carries retired numeric aliases
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Resolve official stable release with the final tag policy
+        id: resolve
+        run: >-
+          python scripts/resolve_stable.py
+          --requested "2.0.0"
+          --output "${{ runner.temp }}/stable-resolved.json"
+          --github-output "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Download and verify the official release
+        run: >-
+          python scripts/fetch_stable.py
+          --metadata "${{ runner.temp }}/stable-resolved.json"
+          --work-dir "${{ runner.temp }}/stable-work"
+
+      - name: Stage the shared image context
+        id: stage
+        run: |
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python scripts/stage_artifact.py \
+            --package-root "${RUNNER_TEMP}/stable-work/extracted/1catrt-${{ steps.resolve.outputs.version }}-linux-x86_64-sm70-thin" \
+            --tarball "${RUNNER_TEMP}/stable-work/downloads/1catrt-${{ steps.resolve.outputs.version }}-linux-x86_64-sm70-thin.tar.gz" \
+            --metadata "${RUNNER_TEMP}/stable-resolved.json" \
+            --tag "${{ steps.resolve.outputs.immutable_tag }}" \
+            --created "${created}" \
+            --out-dir "${RUNNER_TEMP}/image-context" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Validate the official artifact
+        run: >-
+          python scripts/validate_artifact.py
+          --package-root "${{ runner.temp }}/stable-work/extracted/1catrt-${{ steps.resolve.outputs.version }}-linux-x86_64-sm70-thin"
+          --version "${{ steps.resolve.outputs.version }}"
+          --runtime-image "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922"
+
+      - name: Build and smoke-test the replacement image
+        run: |
+          bash scripts/docker_build.sh \
+            "${RUNNER_TEMP}/image-context" \
+            "${GITHUB_WORKSPACE}" \
+            "${SMOKE_IMAGE}"
+          bash scripts/smoke_image.sh \
+            "${SMOKE_IMAGE}" \
+            "${{ steps.resolve.outputs.version }}" \
+            "stable" \
+            "${{ steps.resolve.outputs.source_sha }}" \
+            "${{ steps.resolve.outputs.immutable_tag }}" \
+            "${{ steps.stage.outputs.artifact_sha256 }}"
+
+      - name: Move latest and the official tag to one clean manifest version
+        run: |
+          docker tag "${SMOKE_IMAGE}" "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+          docker tag "${SMOKE_IMAGE}" "${IMAGE}:${{ steps.resolve.outputs.immutable_tag }}"
+          docker push "${IMAGE}:${{ steps.resolve.outputs.immutable_tag }}"
+
+      - name: Delete the old package version that only carries retired aliases
         run: >-
           python scripts/cleanup_legacy_stable_aliases.py
           --owner DSYZayn
           --package 1catrt
-          --official-tag v2.0.0
+          --official-tag "${{ steps.resolve.outputs.immutable_tag }}"
           --retired-tag 2.0.0
           --retired-tag 2.0
           --retired-tag 2
+
+      - name: Resolve the clean manifest digest
+        id: final_digest
+        run: |
+          digest="$(python scripts/registry.py digest "${IMAGE}" "${{ steps.resolve.outputs.immutable_tag }}")"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the final tag set, digest, labels, platform, and configuration
+        run: >-
+          python scripts/verify_registry.py
+          --image "${IMAGE}"
+          --metadata "${{ runner.temp }}/image-context/metadata.json"
+          --expected-digest "${{ steps.final_digest.outputs.digest }}"

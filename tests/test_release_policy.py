@@ -317,6 +317,41 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("needs.plan.outputs.should_build == 'true'", workflow)
         self.assertNotIn("nightly", workflow.lower())
 
+    def test_english_homepage_links_both_complete_chinese_editions(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertTrue(readme.startswith("# 1CatRT-docker\n"))
+        self.assertIn("[简体中文](README.zh-CN.md)", readme)
+        self.assertIn("[繁體中文](README.zh-TW.md)", readme)
+        self.assertTrue((ROOT / "README.zh-CN.md").is_file())
+        self.assertTrue((ROOT / "README.zh-TW.md").is_file())
+
+    def test_three_readmes_keep_tags_build_inputs_and_digests_aligned(self) -> None:
+        required = (
+            "`v2.0.0`",
+            "`latest`",
+            "v2.0.0-20261218",
+            "`crates/**`",
+            "`csrc/sm70/**`",
+            "`rust-toolchain.toml`",
+            "`tools/v2/check_v2_hygiene.sh`",
+            "`tools/v2/package_release.sh`",
+            "ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f",
+            "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922",
+            "io.github.1catrt.v100-hardware-validated=false",
+        )
+        for name in ("README.md", "README.zh-CN.md", "README.zh-TW.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            with self.subTest(readme=name):
+                for token in required:
+                    self.assertIn(token, text)
+
+    def test_traditional_readme_uses_traditional_prose(self) -> None:
+        text = (ROOT / "README.zh-TW.md").read_text(encoding="utf-8")
+        self.assertIn("專案", text)
+        self.assertIn("驗證", text)
+        self.assertIn("映像", text)
+        self.assertNotIn("对官方", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,6 +116,21 @@ def main() -> int:
         not numeric_aliases,
         f"registry contains retired self-created numeric aliases: {numeric_aliases}",
     )
+    allowed_rolling = {
+        tag
+        for tag in all_tags
+        if re.fullmatch(r"v2\.\d+\.\d+-\d{8}(?:\.\d+)?", tag)
+    }
+    allowed_stable = {
+        tag for tag in all_tags if re.fullmatch(r"v2\.\d+\.\d+", tag)
+    }
+    unexpected = set(all_tags) - (
+        set(tags) | allowed_rolling | allowed_stable | {"latest"}
+    )
+    require(
+        not unexpected,
+        f"registry contains unsupported aliases outside the tag policy: {sorted(unexpected)}",
+    )
 
     if metadata["channel"] == "rolling":
         current_latest = client.digest("latest")
