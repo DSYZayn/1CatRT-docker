@@ -1,0 +1,46 @@
+name: Cleanup wrong rolling tag
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: 1catrt-registry-publish
+  cancel-in-progress: false
+
+jobs:
+  remove:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Delete only the isolated misnamed rolling tag version
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import os
+          from cleanup_legacy_stable_aliases import (
+              delete_isolated_version,
+              isolated_package_version,
+              package_versions,
+              version_tags,
+          )
+
+          owner, package = 'DSYZayn', '1catrt'
+          token = os.environ['GITHUB_TOKEN']
+          tags = {'v2.0.1-20261222'}
+          digest = 'sha256:50913ea3e736bae5ecb9a561808f53b9496667fde43a260103cef155c300bc1d'
+          before = package_versions(owner, package, token)
+          target = isolated_package_version(before, tags, digest)
+          print('removing package version', target['id'], target.get('name'))
+          delete_isolated_version(owner, package, token, tags, digest)
+          after = package_versions(owner, package, token)
+          if any('v2.0.1-20261222' in version_tags(item) for item in after):
+              raise SystemExit('wrong tag still present after deletion')
+          print('wrong rolling tag removed; other package versions untouched')
+          PY
