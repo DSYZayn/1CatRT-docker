@@ -35,13 +35,15 @@ Stable never creates `2.0.0`, `2.0`, `2`, `stable`, or another invented version 
 
 ### 2. Rolling snapshots from official main
 
-`Publish rolling snapshot` resolves the exact 40-character commit SHA of `1CatAI/1CatRT` `main`, reads `[workspace.package].version` from `crates/Cargo.toml` at that SHA, and derives:
+`Publish rolling snapshot` resolves the exact 40-character commit SHA of `1CatAI/1CatRT` `main` and reads `[workspace.package].version` from `crates/Cargo.toml` at that SHA as the package/binary version. The Docker date tag uses the newest official formal stable release version plus the date:
 
 The date always uses `Asia/Shanghai` (UTC+08:00). For example:
 
 ```text
 v2.0.0-20261218
 ```
+
+The tag prefix therefore stays on the latest official stable series even when unreleased `main` already carries a bumped Cargo version (for example, tag `v2.0.0-20261222` built from a `2.0.1` package). Image labels `org.opencontainers.image.version` and `io.github.1catrt.version` report the actual package version, while `io.github.1catrt.tag` records the tag.
 
 Rolling tag policy:
 

@@ -36,6 +36,7 @@ from release_policy import (  # noqa: E402
     resolve_requested_stable,
     rolling_change_requires_build,
     rolling_tag,
+    rolling_tag_version,
     rolling_tags,
     select_latest_stable,
     shanghai_date,
@@ -255,6 +256,16 @@ class RollingPolicyTests(unittest.TestCase):
         self.assertFalse(is_valid_rolling_tag("v2.0.0-20261218.1"))
         self.assertNotIn("latest", tags)
 
+    def test_rolling_tag_prefix_tracks_latest_official_stable_not_unreleased_main(self) -> None:
+        releases = [
+            release("v2.0.0", published_at="2026-12-18T10:03:31Z"),
+            release("v1.6.1", published_at="2026-12-09T01:48:30Z"),
+        ]
+        tag_version = rolling_tag_version(releases)
+        self.assertEqual(tag_version, Version(2, 0, 0))
+        # main may already carry an unreleased Cargo package version such as 2.0.1.
+        self.assertEqual(rolling_tag(tag_version, "20261222"), "v2.0.0-20261222")
+
     def test_invalid_dates_and_forbidden_style_are_rejected(self) -> None:
         for invalid in ("20261301", "20260230", "261218", "latest"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -404,6 +415,24 @@ class RollingPolicyTests(unittest.TestCase):
                 rolling_metadata("v2.0.0-20261218"),
                 official | {"v2.0.0-20261218"},
             )
+        next_package = rolling_metadata("v2.0.0-20261222")
+        next_package["version"] = "2.0.1"
+        next_package["tag_version"] = "2.0.0"
+        next_package["rolling_date"] = "20261222"
+        next_package["assets"]["tarball"]["name"] = "1catrt-2.0.1-linux-x86_64-sm70-thin.tar.gz"
+        validate_metadata(next_package, official)
+        self.assertEqual(
+            expected_labels(next_package)["io.github.1catrt.version"],
+            "2.0.1",
+        )
+        self.assertEqual(
+            expected_labels(next_package)["io.github.1catrt.tag"],
+            "v2.0.0-20261222",
+        )
+        wrong_tag = dict(next_package, tag="v2.0.1-20261222", targets=["v2.0.1-20261222"])
+        wrong_tag["immutable_tags"] = ["v2.0.1-20261222"]
+        with self.assertRaisesRegex(RuntimeError, "stable base version"):
+            validate_metadata(wrong_tag, official)
 
 
 class IntegrityPolicyTests(unittest.TestCase):

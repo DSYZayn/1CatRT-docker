@@ -22,6 +22,7 @@ from release_policy import (
     registry_tag_violation,
     relevant_build_inputs,
     rolling_change_requires_build,
+    rolling_tag_version,
     rolling_tags,
     shanghai_date,
 )
@@ -128,11 +129,12 @@ def main() -> int:
         raise RuntimeError("GitHub contents API did not return base64 crates/Cargo.toml")
     cargo_text = base64.b64decode(encoded).decode("utf-8")
     version = extract_workspace_version(cargo_text)
+    releases = all_releases(token)
+    tag_version = rolling_tag_version(releases)
     snapshot_date = shanghai_date(datetime.now(timezone.utc))
-    tags = rolling_tags(version, snapshot_date)
+    tags = rolling_tags(tag_version, snapshot_date)
     desired_tag = tags[0]
 
-    releases = all_releases(token)
     official_tags = official_release_tags(releases)
     registry = registry_from_env(args.image)
     all_tags = registry.tags()
@@ -260,6 +262,7 @@ def main() -> int:
         "repository": UPSTREAM,
         "channel": "rolling",
         "version": str(version),
+        "tag_version": str(tag_version),
         "source_sha": source_sha,
         "source_ref": "main",
         "tag": desired_tag,
@@ -302,7 +305,7 @@ def main() -> int:
         )
     print(
         f"rolling plan: should_build={str(should_build).lower()}, source={source_sha}, "
-        f"version={version}, date={snapshot_date}, tag={desired_tag}, "
+        f"package_version={version}, tag_version={tag_version}, date={snapshot_date}, tag={desired_tag}, "
         f"decision={decision}, reason={reason}"
     )
     return 0

@@ -136,6 +136,11 @@ def select_latest_stable(releases: Iterable[Mapping[str, Any]]) -> StableRelease
     return eligible[0]
 
 
+def rolling_tag_version(releases: Iterable[Mapping[str, Any]]) -> Version:
+    """Rolling tag prefix tracks the latest official stable release, not unreleased main."""
+    return parse_stable_version(select_latest_stable(releases).artifact_version)
+
+
 def resolve_requested_stable(
     releases: Iterable[Mapping[str, Any]],
     requested: str,

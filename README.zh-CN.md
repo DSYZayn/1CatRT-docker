@@ -35,13 +35,15 @@ stable 绝不创建 `2.0.0`、`2.0`、`2`、`stable` 或其他自造版本别名
 
 ### 2. 官方 main 的 rolling snapshot
 
-`Publish rolling snapshot` 解析 `1CatAI/1CatRT` `main` 的精确 40 位提交 SHA，在该 SHA 上读取 `crates/Cargo.toml` 的 `[workspace.package].version`，并生成：
+`Publish rolling snapshot` 解析 `1CatAI/1CatRT` `main` 的精确 40 位提交 SHA，并在该 SHA 上读取 `crates/Cargo.toml` 的 `[workspace.package].version` 作为制品/二进制版本。Docker 日期标签使用最新官方正式稳定版的版本号加日期生成：
 
 日期固定按 `Asia/Shanghai`（UTC+08:00）计算。例如：
 
 ```text
 v2.0.0-20261218
 ```
+
+因此，即使未正式发布的 `main` 已经把 Cargo 版本升到下一个版本，标签前缀仍保持最新正式稳定版系列（例如用 `2.0.1` 包构建的标签仍是 `v2.0.0-20261222`）。镜像 label `org.opencontainers.image.version` 与 `io.github.1catrt.version` 记录实际包版本，`io.github.1catrt.tag` 记录标签名。
 
 rolling 标签策略：
 

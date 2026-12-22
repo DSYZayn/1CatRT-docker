@@ -107,11 +107,13 @@ def validate_metadata(
             and re.fullmatch(r"\d{8}", rolling_date),
             "rolling metadata date is invalid",
         )
+        tag_version = metadata.get("tag_version", version)
+        require(isinstance(tag_version, str), "rolling metadata tag_version is invalid")
         expected_tag = rolling_tags(
-            parse_stable_version(version),
+            parse_stable_version(tag_version),
             rolling_date,
         )[0]
-        require(tag == expected_tag, "rolling tag does not match version and date")
+        require(tag == expected_tag, "rolling tag does not match stable base version and date")
         require(tag not in official_tags, "rolling target conflicts with an official release tag")
         return
 
