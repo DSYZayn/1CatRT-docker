@@ -59,7 +59,7 @@ Only changes to inputs that actually participate in building `onecat`, `lib1cat_
 - `crates/**` (workspace configuration, lockfile, Rust source, and dependency configuration);
 - `csrc/sm70/**` (CMake configuration, runtime library, and AOT SM70 kernels);
 - `rust-toolchain.toml`;
-- `LICENSE` and `NOTICE` (included in the thin package and image);
+- `LICENSE`, `LICENSES/**`, and `NOTICE` (included in the thin package and image);
 - `tools/v2/package_release.sh`, which determines the packaged layout and checksums.
 
 Changes to README files, docs, benchmarks, CHANGELOG, upstream CI workflows, hygiene-check scripts, or other scripts that do not enter the artifact do not trigger an image update. The first run has no rolling baseline and publishes an initial snapshot. A current `main` SHA already present on any rolling tag is skipped idempotently. An unchanged tree, or accumulated changes containing none of the build inputs above, is also skipped without creating that day's tag or pushing anything. If accumulated changes do contain a build input and the target date tag belongs to another SHA, the immutable-tag collision rule still fails the run. A same-day collision is detected even when the current cumulative diff is docs-only.
@@ -112,7 +112,7 @@ The image contains no Python, PyTorch, Triton JIT, or compiler toolchain. It con
 - `/usr/local/bin/onecat`
 - `/usr/local/lib/lib1cat_sm70.so`
 - the three required CUDA runtime shared libraries
-- upstream `LICENSE` and `NOTICE`
+- upstream `LICENSE` and `NOTICE`, plus `LICENSES/Apache-2.0.txt` when included in the package
 - `/usr/local/share/1catrt/provenance.json`
 
 The default user is `onecat:onecat` (UID/GID 1000). `/var/cache/onecat` and `/var/cache/onecat/packs` are owned by that user and writable; `/models` is the model mount point. The image sets:
@@ -144,12 +144,14 @@ Before building stable, the workflow cross-checks:
 2. that exactly one SM70 thin tarball and one matching sidecar exist, plus their GitHub sizes and `sha256:` digests;
 3. the downloaded tarball and `.sha256` asset independently against GitHub digest and size metadata;
 4. that `.sha256` contains one line, names the exact tarball, and matches the GitHub tarball digest;
-5. after safe extraction, that the package `SHA256SUMS` covers and exactly matches `bin/onecat`, `lib/lib1cat_sm70.so`, `install.sh`, `LICENSE`, and `NOTICE`.
+5. after safe extraction, that the package `SHA256SUMS` covers and exactly matches `bin/onecat`, `lib/lib1cat_sm70.so`, `install.sh`, `LICENSE`, and `NOTICE`, plus `LICENSES/Apache-2.0.txt` when present in the package.
 
 After compilation, rolling verifies the sidecar checksum and the same internal `SHA256SUMS`; the fresh publication job verifies the downloaded artifact again. Both routes write provenance through the same Dockerfile:
 
 - `org.opencontainers.image.{title,description,version,revision,created,source,url,documentation,vendor,licenses,base.name,base.digest}`
 - `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,cuda.source.image,sm70.aot,platform,v100-hardware-validated}`
+
+`org.opencontainers.image.licenses` is set from the SPDX identifier declared in the package `LICENSE` (`Apache-2.0` for older Apache packages without an SPDX header).
 
 After push, the workflow reads each target tag's manifest, config, and labels back from the GHCR Registry API and verifies platform, user, environment, health check, tag set, and digest. Rolling also verifies that the `latest` digest before and after publication is identical.
 

@@ -29,6 +29,8 @@ docker run --rm --platform linux/amd64 --entrypoint sh "${image}" -c '
   test -d "${ONECAT_BACKEND_LIB_DIR}"
   test -f /usr/local/lib/lib1cat_sm70.so
   test -f /usr/local/share/1catrt/provenance.json
+  test -f /usr/local/share/licenses/1catrt/LICENSE
+  test -f /usr/local/share/licenses/1catrt/NOTICE
   probe="${ONECAT_CACHE_DIR}/.write-probe"
   : > "${probe}"
   rm -f "${probe}"

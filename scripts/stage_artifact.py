@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fetch_stable import verify_package
-from release_policy import parse_sha256_file
+from release_policy import package_license_expression, parse_sha256_file
 
 
 def sha256_file(path: Path) -> str:
@@ -70,6 +70,10 @@ def main() -> int:
     metadata["created"] = args.created
     metadata["v100_hardware_validated"] = False
     metadata["image"] = "ghcr.io/dsyzayn/1catrt"
+    license_expression = package_license_expression(
+        (package_root / "LICENSE").read_text(encoding="utf-8")
+    )
+    metadata["license_expression"] = license_expression
     metadata["base_image"] = (
         "ubuntu:22.04@"
         "sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f"
@@ -92,6 +96,11 @@ def main() -> int:
     )
     shutil.copy2(package_root / "LICENSE", out / "licenses" / "LICENSE")
     shutil.copy2(package_root / "NOTICE", out / "licenses" / "NOTICE")
+    apache_license = package_root / "LICENSES" / "Apache-2.0.txt"
+    if apache_license.is_file():
+        staged_apache = out / "licenses" / "LICENSES" / "Apache-2.0.txt"
+        staged_apache.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(apache_license, staged_apache)
     (out / "provenance.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
@@ -107,6 +116,7 @@ def main() -> int:
         "ONECAT_ARTIFACT_SHA256": actual_sha256,
         "ONECAT_ARTIFACT_SIZE": str(actual_size),
         "ONECAT_V100_HARDWARE_VALIDATED": "false",
+        "ONECAT_LICENSE": license_expression,
     }
     with (out / "build-args.env").open("w", encoding="utf-8", newline="\n") as handle:
         for key, value in build_args.items():

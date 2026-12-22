@@ -87,6 +87,12 @@ def validate_metadata(
         "metadata aliases are invalid",
     )
     require(len(targets) == len(set(targets)), "metadata contains duplicate target tags")
+    license_expression = metadata.get("license_expression", "Apache-2.0")
+    require(
+        isinstance(license_expression, str)
+        and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,127}", license_expression)),
+        "metadata license_expression is invalid",
+    )
 
     if channel == "rolling":
         tag = metadata.get("tag")
@@ -138,7 +144,7 @@ def expected_labels(metadata: dict[str, Any]) -> dict[str, str]:
         "org.opencontainers.image.url": PROJECT_SOURCE,
         "org.opencontainers.image.documentation": f"{PROJECT_SOURCE}#readme",
         "org.opencontainers.image.vendor": "DSYZayn community packaging",
-        "org.opencontainers.image.licenses": "Apache-2.0",
+        "org.opencontainers.image.licenses": metadata.get("license_expression", "Apache-2.0"),
         "org.opencontainers.image.base.name": "ubuntu:22.04",
         "org.opencontainers.image.base.digest": BASE_DIGEST,
         "io.github.1catrt.channel": metadata["channel"],

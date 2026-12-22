@@ -22,6 +22,7 @@ docker buildx build \
   --file "${project_root}/Dockerfile" \
   --build-arg "ONECAT_CHANNEL=${ONECAT_CHANNEL}" \
   --build-arg "ONECAT_VERSION=${ONECAT_VERSION}" \
+  --build-arg "ONECAT_LICENSE=${ONECAT_LICENSE}" \
   --build-arg "ONECAT_REVISION=${ONECAT_REVISION}" \
   --build-arg "ONECAT_UPSTREAM_REPOSITORY=${ONECAT_UPSTREAM_REPOSITORY}" \
   --build-arg "ONECAT_UPSTREAM_REF=${ONECAT_UPSTREAM_REF}" \

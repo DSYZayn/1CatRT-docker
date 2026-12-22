@@ -59,7 +59,7 @@ rolling 不是機械式比較「昨天的 main」與「今天的 main」。發�
 - `crates/**`（工作區設定、鎖定檔、Rust 原始碼與相依性設定）；
 - `csrc/sm70/**`（CMake 設定、執行期函式庫與 AOT SM70 核心）；
 - `rust-toolchain.toml`；
-- `LICENSE` 與 `NOTICE`（會進入 thin 製品與映像）；
+- `LICENSE`、`LICENSES/**` 與 `NOTICE`（會進入 thin 製品與映像）；
 - 決定封裝配置與校驗和的 `tools/v2/package_release.sh`。
 
 README、docs、benchmarks、CHANGELOG、上游 CI workflow、hygiene 檢查指令碼或其他不進入製品的指令碼變更不會觸發映像更新。首次執行沒有 rolling 基準，會發佈初始 snapshot。目前的 `main` SHA 已出現在任一 rolling 標籤時會冪等略過。tree 沒有變更，或累積變更中沒有任何上述建置輸入時，也會略過，不建立當日標籤，也不推送任何內容。若累積變更包含建置輸入，且目標日期標籤屬於另一個 SHA，仍依不可變標籤衝突規則失敗；即使目前累積 diff 只有 docs，同日衝突也會先被偵測並失敗。
@@ -112,7 +112,7 @@ nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f988
 - `/usr/local/bin/onecat`
 - `/usr/local/lib/lib1cat_sm70.so`
 - 三個必要的 CUDA runtime 共享函式庫
-- 上游 `LICENSE` 與 `NOTICE`
+- 上游 `LICENSE` 與 `NOTICE`，以及製品內附帶的 `LICENSES/Apache-2.0.txt`
 - `/usr/local/share/1catrt/provenance.json`
 
 預設使用者為 `onecat:onecat`（UID/GID 1000）。`/var/cache/onecat` 與 `/var/cache/onecat/packs` 屬於該使用者且可寫入；`/models` 是模型掛載點。映像設定：
@@ -144,12 +144,14 @@ stable 在建置前交叉檢查：
 2. 恰好一個 SM70 thin tarball 與一個精確符合的附屬檔案，以及它們的 GitHub size 與 `sha256:` digest；
 3. 下載後的 tarball 與 `.sha256` 資產分別符合 GitHub digest 與大小中繼資料；
 4. `.sha256` 只包含一行、名稱精確符合 tarball，並符合 GitHub tarball digest；
-5. 安全解壓後，封裝內 `SHA256SUMS` 涵蓋且精確符合 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`。
+5. 安全解壓後，封裝內 `SHA256SUMS` 涵蓋且精確符合 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`，以及封裝內存在的 `LICENSES/Apache-2.0.txt`。
 
 編譯完成後，rolling 會驗證附屬 checksum 與相同的封裝內 `SHA256SUMS`；全新的發佈 Job 會再次驗證下載的 artifact。兩條路徑都透過同一 Dockerfile 寫入來源資訊：
 
 - `org.opencontainers.image.{title,description,version,revision,created,source,url,documentation,vendor,licenses,base.name,base.digest}`
 - `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,cuda.source.image,sm70.aot,platform,v100-hardware-validated}`
+
+`org.opencontainers.image.licenses` 取自封裝內 `LICENSE` 聲明的 SPDX 識別碼（未聲明 SPDX 標頭的舊版 Apache 封裝記為 `Apache-2.0`）。
 
 推送後，工作流程透過 GHCR Registry API 讀回每個目標標籤的 manifest、config 與 labels，驗證平台、使用者、環境變數、健康檢查、標籤集合與 digest。rolling 還會驗證發佈前後的 `latest` digest 完全相同。
 

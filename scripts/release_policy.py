@@ -28,6 +28,7 @@ ROLLING_BUILD_INPUT_FILES = {
 ROLLING_BUILD_INPUT_PREFIXES = (
     "crates/",
     "csrc/sm70/",
+    "LICENSES/",
 )
 
 
@@ -416,3 +417,14 @@ def extract_workspace_version(cargo_toml: str) -> Version:
             if match:
                 return parse_stable_version(match.group(1))
     raise ValueError("crates/Cargo.toml has no strict stable V2 [workspace.package].version")
+
+
+def package_license_expression(license_text: str) -> str:
+    """Return the SPDX identifier declared by the package LICENSE, or legacy Apache-2.0."""
+    match = re.search(r"^SPDX-License-Identifier:[ \t]*([^\r\n]+)$", license_text, re.MULTILINE)
+    if match is None:
+        return "Apache-2.0"
+    identifier = match.group(1).strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,127}", identifier):
+        raise ValueError(f"invalid SPDX license identifier in LICENSE: {identifier!r}")
+    return identifier

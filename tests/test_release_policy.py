@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -26,6 +27,7 @@ from release_policy import (  # noqa: E402
     is_valid_rolling_tag,
     normalize_sha256,
     official_release_tags,
+    package_license_expression,
     parse_sha256_file,
     parse_sha256sums,
     parse_stable_version,
@@ -41,6 +43,7 @@ from release_policy import (  # noqa: E402
     validate_asset_metadata,
     validate_docker_tag,
 )
+from stage_artifact import main as stage_artifact_main  # noqa: E402
 from verify_registry import expected_labels, validate_metadata  # noqa: E402
 
 
@@ -301,6 +304,7 @@ class RollingPolicyTests(unittest.TestCase):
             "tools/v2/package_release.sh",
             "LICENSE",
             "NOTICE",
+            "LICENSES/Apache-2.0.txt",
         ]
         self.assertEqual(relevant_build_inputs(changed), sorted(changed))
 
@@ -468,6 +472,137 @@ serde = { version = "1" }
             )
             verify_package(root, "2.0.0")
 
+    @staticmethod
+    def write_thin_package(root: Path, payload: dict[str, bytes]) -> None:
+        root.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for relative, content in payload.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            lines.append(f"{hashlib.sha256(content).hexdigest()}  {relative}")
+        (root / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_package_manifest_accepts_only_known_apache_license_addition(self) -> None:
+        base_payload = {
+            "bin/onecat": b"binary",
+            "lib/lib1cat_sm70.so": b"library",
+            "install.sh": b"installer",
+            "LICENSE": b"license\nSPDX-License-Identifier: LicenseRef-MITNC-1.0\n",
+            "NOTICE": b"notice",
+        }
+        apache_license = {"LICENSES/Apache-2.0.txt": b"apache license"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            with_apache = base / "with-apache"
+            self.write_thin_package(with_apache, {**base_payload, **apache_license})
+            verify_package(with_apache, "2.0.1")
+
+            unlisted_apache = base / "unlisted-apache"
+            self.write_thin_package(unlisted_apache, base_payload)
+            (unlisted_apache / "LICENSES").mkdir()
+            (unlisted_apache / "LICENSES" / "Apache-2.0.txt").write_bytes(b"apache license")
+            with self.assertRaises(ValueError):
+                verify_package(unlisted_apache, "2.0.1")
+
+            extra_license = base / "extra-license"
+            self.write_thin_package(
+                extra_license,
+                {**base_payload, **apache_license, "LICENSES/Other.txt": b"other"},
+            )
+            with self.assertRaises(ValueError):
+                verify_package(extra_license, "2.0.1")
+
+    def test_stage_artifact_stages_license_file_and_spdx_label_metadata(self) -> None:
+        self.assertEqual(package_license_expression("plain Apache text\n"), "Apache-2.0")
+        self.assertEqual(
+            package_license_expression("MITNC\nSPDX-License-Identifier: LicenseRef-MITNC-1.0\n"),
+            "LicenseRef-MITNC-1.0",
+        )
+        with self.assertRaises(ValueError):
+            package_license_expression('SPDX-License-Identifier: Bad"Label\n')
+
+        base_payload = {
+            "bin/onecat": b"binary",
+            "lib/lib1cat_sm70.so": b"library",
+            "install.sh": b"installer",
+            "LICENSE": b"MITNC\nSPDX-License-Identifier: LicenseRef-MITNC-1.0\n",
+            "NOTICE": b"notice",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for name, extra, expected_license, has_apache in (
+                ("legacy", {}, "Apache-2.0", False),
+                (
+                    "mitnc",
+                    {"LICENSES/Apache-2.0.txt": b"apache license"},
+                    "LicenseRef-MITNC-1.0",
+                    True,
+                ),
+            ):
+                with self.subTest(case=name):
+                    payload = dict(base_payload)
+                    if not has_apache:
+                        payload["LICENSE"] = b"plain Apache text\n"
+                    payload.update(extra)
+                    package_root = base / f"{name}-pkg"
+                    self.write_thin_package(package_root, payload)
+                    tarball = base / f"{name}" / "1catrt-2.0.1-linux-x86_64-sm70-thin.tar.gz"
+                    tarball.parent.mkdir(parents=True, exist_ok=True)
+                    tarball.write_bytes(b"archive-bytes")
+                    digest = hashlib.sha256(b"archive-bytes").hexdigest()
+                    Path(f"{tarball}.sha256").write_text(
+                        f"{digest}  {tarball.name}\n",
+                        encoding="utf-8",
+                    )
+                    metadata_path = base / f"{name}" / "plan.json"
+                    metadata_path.write_text(
+                        json.dumps(
+                            {
+                                "version": "2.0.1",
+                                "channel": "rolling",
+                                "source_sha": "a" * 40,
+                                "repository": "https://github.com/1CatAI/1CatRT",
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    out_dir = base / f"{name}" / "out"
+                    argv = [
+                        "stage_artifact.py",
+                        "--package-root", str(package_root),
+                        "--tarball", str(tarball),
+                        "--metadata", str(metadata_path),
+                        "--tag", "v2.0.1-20261222",
+                        "--created", "2026-12-22T00:00:00Z",
+                        "--out-dir", str(out_dir),
+                    ]
+                    with mock.patch.object(sys, "argv", argv):
+                        self.assertEqual(stage_artifact_main(), 0)
+
+                    staged_metadata = json.loads(
+                        (out_dir / "metadata.json").read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(staged_metadata["license_expression"], expected_license)
+                    self.assertEqual(
+                        expected_labels(staged_metadata)["org.opencontainers.image.licenses"],
+                        expected_license,
+                    )
+                    self.assertIn(
+                        f"ONECAT_LICENSE={expected_license}\n",
+                        (out_dir / "build-args.env").read_text(encoding="utf-8"),
+                    )
+                    self.assertEqual(
+                        (out_dir / "licenses" / "LICENSES" / "Apache-2.0.txt").is_file(),
+                        has_apache,
+                    )
+                    if has_apache:
+                        self.assertEqual(
+                            (out_dir / "licenses" / "LICENSES" / "Apache-2.0.txt").read_bytes(),
+                            b"apache license",
+                        )
+
     def test_safe_extract_rejects_traversal_links_and_duplicate_members(self) -> None:
         root_name = "1catrt-2.0.0-linux-x86_64-sm70-thin"
         with tempfile.TemporaryDirectory() as directory:
@@ -570,6 +705,8 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertNotIn("apt-get", dockerfile)
         self.assertIn('ONECAT_BACKEND_LIB_DIR="/usr/local/lib"', dockerfile)
         self.assertIn('ONECAT_CACHE_DIR="/var/cache/onecat/packs"', dockerfile)
+        self.assertIn('org.opencontainers.image.licenses="${ONECAT_LICENSE}"', dockerfile)
+        self.assertIn("COPY --chown=root:root licenses /usr/local/share/licenses/1catrt", dockerfile)
         self.assertIn("HEALTHCHECK", dockerfile)
         self.assertIn("USER onecat:onecat", dockerfile)
 
@@ -620,6 +757,7 @@ class RepositoryContractTests(unittest.TestCase):
             "`csrc/sm70/**`",
             "`rust-toolchain.toml`",
             "`tools/v2/package_release.sh`",
+            "`LICENSES/**`",
             "ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f",
             "nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f9882cb438b08a582d4e5bd762369d7922",
             "io.github.1catrt.v100-hardware-validated=false",

@@ -59,7 +59,7 @@ rolling 不是机械地比较“昨天的 main”与“今天的 main”。发�
 - `crates/**`（工作区配置、锁文件、Rust 源码和依赖配置）；
 - `csrc/sm70/**`（CMake 配置、运行库与 AOT SM70 内核）；
 - `rust-toolchain.toml`；
-- `LICENSE` 与 `NOTICE`（会进入 thin 制品和镜像）；
+- `LICENSE`、`LICENSES/**` 与 `NOTICE`（会进入 thin 制品和镜像）；
 - 决定打包布局和校验和的 `tools/v2/package_release.sh`。
 
 README、docs、benchmarks、CHANGELOG、上游 CI workflow、hygiene 检查脚本或其他不进入制品的脚本变化不会触发镜像更新。首次运行没有 rolling 基线，会发布初始 snapshot。当前 `main` SHA 已出现在任一 rolling 标签时会幂等跳过。tree 没有变化，或累积变化中没有任何上述构建输入时，也会跳过，不创建当天标签，也不推送任何内容。若累积变化包含构建输入且目标日期标签属于另一 SHA，仍按不可变标签冲突规则失败；即使当前累积 diff 只有 docs，同日冲突也会先被检测并失败。
@@ -112,7 +112,7 @@ nvidia/cuda:12.8.0-runtime-ubuntu22.04@sha256:a5dc56795348ea8fe46305612afaf7f988
 - `/usr/local/bin/onecat`
 - `/usr/local/lib/lib1cat_sm70.so`
 - 三个必需的 CUDA runtime 共享库
-- 上游 `LICENSE` 与 `NOTICE`
+- 上游 `LICENSE` 与 `NOTICE`，以及包内附带的 `LICENSES/Apache-2.0.txt`
 - `/usr/local/share/1catrt/provenance.json`
 
 默认用户为 `onecat:onecat`（UID/GID 1000）。`/var/cache/onecat` 和 `/var/cache/onecat/packs` 归该用户所有且可写；`/models` 是模型挂载点。镜像设置：
@@ -144,12 +144,14 @@ stable 在构建前交叉检查：
 2. 恰好一个 SM70 thin tarball 与一个精确匹配的附属文件，以及它们的 GitHub size 与 `sha256:` digest；
 3. 下载后的 tarball 与 `.sha256` 资产分别匹配 GitHub digest 和大小元数据；
 4. `.sha256` 只包含一行、名称精确匹配 tarball，并匹配 GitHub tarball digest；
-5. 安全解包后，包内 `SHA256SUMS` 覆盖且精确匹配 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`。
+5. 安全解包后，包内 `SHA256SUMS` 覆盖且精确匹配 `bin/onecat`、`lib/lib1cat_sm70.so`、`install.sh`、`LICENSE`、`NOTICE`，以及包内存在的 `LICENSES/Apache-2.0.txt`。
 
 编译完成后，rolling 会验证附属 checksum 和相同的包内 `SHA256SUMS`；全新发布 Job 会再次验证下载的 artifact。两条路线都通过同一 Dockerfile 写入来源信息：
 
 - `org.opencontainers.image.{title,description,version,revision,created,source,url,documentation,vendor,licenses,base.name,base.digest}`
 - `io.github.1catrt.{channel,version,tag,source.sha,upstream.repository,upstream.ref,artifact.name,artifact.sha256,artifact.size,artifact.type,cuda.version,cuda.source.image,sm70.aot,platform,v100-hardware-validated}`
+
+`org.opencontainers.image.licenses` 取自包内 `LICENSE` 声明的 SPDX 标识（未声明 SPDX 头的旧版 Apache 包记为 `Apache-2.0`）。
 
 推送后，工作流通过 GHCR Registry API 回读每个目标标签的 manifest、config 与 labels，校验平台、用户、环境变量、健康检查、标签集合与 digest。rolling 还会验证发布前后的 `latest` digest 完全相同。
 

@@ -113,6 +113,10 @@ def verify_package(root: Path, version: str) -> None:
         raise ValueError(
             f"SHA256SUMS does not cover required files: {sorted(manifest_required - set(sums))}"
         )
+    optional_manifest = {"LICENSES/Apache-2.0.txt"}
+    expected_manifest = manifest_required | {
+        item for item in optional_manifest if (root / item).is_file()
+    }
     for relative, expected in sums.items():
         path = root / relative
         if not path.is_file():
@@ -121,9 +125,9 @@ def verify_package(root: Path, version: str) -> None:
         if actual != expected:
             raise ValueError(f"internal checksum mismatch for {relative}: {actual} != {expected}")
 
-    if set(sums) != manifest_required:
+    if set(sums) != expected_manifest:
         raise ValueError(
-            f"SHA256SUMS has unexpected file set: expected {sorted(manifest_required)}, "
+            f"SHA256SUMS has unexpected file set: expected {sorted(expected_manifest)}, "
             f"got {sorted(sums)}"
         )
 

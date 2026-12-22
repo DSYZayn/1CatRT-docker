@@ -10,6 +10,7 @@ FROM --platform=linux/amd64 ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050
 
 ARG ONECAT_CHANNEL
 ARG ONECAT_VERSION
+ARG ONECAT_LICENSE=Apache-2.0
 ARG ONECAT_REVISION
 ARG ONECAT_UPSTREAM_REPOSITORY
 ARG ONECAT_UPSTREAM_REF
@@ -29,7 +30,7 @@ LABEL org.opencontainers.image.title="1CatRT (SM70)" \
       org.opencontainers.image.url="https://github.com/DSYZayn/1CatRT-docker" \
       org.opencontainers.image.documentation="https://github.com/DSYZayn/1CatRT-docker#readme" \
       org.opencontainers.image.vendor="DSYZayn community packaging" \
-      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.licenses="${ONECAT_LICENSE}" \
       org.opencontainers.image.base.name="ubuntu:22.04" \
       org.opencontainers.image.base.digest="sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f" \
       io.github.1catrt.channel="${ONECAT_CHANNEL}" \
@@ -62,6 +63,7 @@ COPY --chown=root:root provenance.json /usr/local/share/1catrt/provenance.json
 
 RUN chmod 0755 /usr/local/bin/onecat /usr/local/lib/lib1cat_sm70.so \
     && chmod 0644 /usr/local/share/licenses/1catrt/LICENSE /usr/local/share/licenses/1catrt/NOTICE /usr/local/share/1catrt/provenance.json \
+    && chmod -R a+rX /usr/local/share/licenses/1catrt \
     && ldconfig
 
 ENV LD_LIBRARY_PATH="/usr/local/lib" \
